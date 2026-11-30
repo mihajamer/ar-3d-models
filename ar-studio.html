@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 9.4</div>
+  <div id="version-label">AR Studio · Version 9.5</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -713,7 +713,12 @@
         function ensureRotationPivot(model) {
           const group = model?.group;
           if (!group) return null;
-          if (group.userData._arRotationPivot) return group.userData._arRotationPivot;
+          if (group.userData._arRotationPivot) {
+            if (!group.userData._arInitialRotation) {
+              group.userData._arInitialRotation = group.userData._arRotationPivot.quaternion.clone();
+            }
+            return group.userData._arRotationPivot;
+          }
 
           const inner = group.children?.[0];
           if (!inner) return group;
@@ -730,6 +735,7 @@
           pivot.add(inner);
           group.add(pivot);
           group.userData._arRotationPivot = pivot;
+          group.userData._arInitialRotation = pivot.quaternion.clone();
           return pivot;
         }
 
@@ -900,13 +906,6 @@
           touchAction: "manipulation"
         });
         let freeSpinEnabled = false;
-        function setConstrainedRotation(pivot, yaw, pitch) {
-          const Quaternion = pivot.quaternion.constructor;
-          const Vector3 = pivot.position.constructor;
-          const yawRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
-          const pitchRotation = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), pitch);
-          pivot.quaternion.copy(yawRotation.multiply(pitchRotation));
-        }
         freeSpinToggle.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -920,19 +919,44 @@
           rotationPointer = null;
           rotationBall.style.cursor = "grab";
 
-          // Returning to constrained mode strips any roll accumulated during
-          // free spin, leaving only yaw and pitch.
-          if (!freeSpinEnabled) {
-            const model = getModel();
-            const pivot = ensureRotationPivot(model);
-            if (pivot) {
-              const Euler = pivot.rotation.constructor;
-              const orientation = new Euler().setFromQuaternion(pivot.quaternion, "YXZ");
-              setConstrainedRotation(pivot, orientation.y, orientation.x);
-            }
-          }
+          // Keep the exact current quaternion when leaving Freespin.
+          // Normal-mode drags will add only one selected axis at a time.
         });
         root.appendChild(freeSpinToggle);
+
+        const resetRotationButton = document.createElement("button");
+        resetRotationButton.type = "button";
+        resetRotationButton.dataset.xrUi = "true";
+        resetRotationButton.textContent = "Reset";
+        resetRotationButton.setAttribute("aria-label", "Reset model rotation to its placement orientation");
+        Object.assign(resetRotationButton.style, {
+          position: "absolute",
+          left: "14px",
+          bottom: "calc(env(safe-area-inset-bottom, 0px) + 270px)",
+          zIndex: "100002",
+          minWidth: "104px",
+          padding: "9px 11px",
+          border: "1px solid rgba(255,255,255,0.35)",
+          borderRadius: "18px",
+          background: "rgba(12,16,25,0.88)",
+          color: "#fff",
+          font: "600 12px Arial, sans-serif",
+          pointerEvents: "auto",
+          touchAction: "manipulation"
+        });
+        resetRotationButton.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const model = getModel();
+          const pivot = ensureRotationPivot(model);
+          const initialRotation = model?.group?.userData?._arInitialRotation;
+          if (!pivot || !initialRotation) return;
+          pivot.quaternion.copy(initialRotation);
+          rotationPointer = null;
+          rotationBall.style.cursor = "grab";
+          studio._saveScene();
+        });
+        root.appendChild(resetRotationButton);
 
         // Retractable height wheel; its visible ticks move as the user drags
         // vertically or scrolls, with a clamped internal range of 0–500 cm.
@@ -1358,6 +1382,7 @@
           anchorToggle.remove();
           rotationBall.remove();
           freeSpinToggle.remove();
+          resetRotationButton.remove();
           heightControl.remove();
           infoPanel.remove();
           for (const marker of infoMarkers) marker.remove();
@@ -1387,19 +1412,13 @@
           const pivot = ensureRotationPivot(model);
           if (!model || !pivot) return;
           const rect = rotationBall.getBoundingClientRect();
-          const Euler = pivot.rotation.constructor;
-          const startOrientation = new Euler().setFromQuaternion(pivot.quaternion, "YXZ");
-          if (!freeSpinEnabled) {
-            setConstrainedRotation(pivot, startOrientation.y, startOrientation.x);
-          }
           rotationPointer = {
             pointerId: event.pointerId,
             model,
             pivot,
             startX: event.clientX,
             startY: event.clientY,
-            startYaw: startOrientation.y,
-            startPitch: startOrientation.x,
+            startQuaternion: pivot.quaternion.clone(),
             axis: null,
             lastPoint: trackballPoint(event.clientX, event.clientY, rect)
           };
@@ -1438,15 +1457,21 @@
                 ? "horizontal" : "vertical";
             }
 
-            let yaw = rotationPointer.startYaw;
-            let pitch = rotationPointer.startPitch;
+            const Quaternion = rotationPointer.pivot.quaternion.constructor;
+            let axisRotation = null;
             if (rotationPointer.axis === "horizontal") {
-              yaw += (dxPixels / Math.max(1, rect.width)) * Math.PI * 0.55;
+              const angle = (dxPixels / Math.max(1, rect.width)) * Math.PI * 0.55;
+              axisRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle);
             } else if (rotationPointer.axis === "vertical") {
-              pitch = Math.max(-1.52, Math.min(1.52,
-                pitch - (dyPixels / Math.max(1, rect.height)) * Math.PI * 0.55));
+              const angle = Math.max(-1.52, Math.min(1.52,
+                -(dyPixels / Math.max(1, rect.height)) * Math.PI * 0.55));
+              axisRotation = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), angle);
             }
-            setConstrainedRotation(rotationPointer.pivot, yaw, pitch);
+            if (axisRotation) {
+              rotationPointer.pivot.quaternion.copy(
+                axisRotation.multiply(rotationPointer.startQuaternion)
+              );
+            }
             return;
           }
 
