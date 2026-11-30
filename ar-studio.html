@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 9.3</div>
+  <div id="version-label">AR Studio · Version 9.4</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -1400,6 +1400,7 @@
             startY: event.clientY,
             startYaw: startOrientation.y,
             startPitch: startOrientation.x,
+            axis: null,
             lastPoint: trackballPoint(event.clientX, event.clientY, rect)
           };
           rotationBall.style.cursor = "grabbing";
@@ -1426,14 +1427,25 @@
             deltaWorld = new Quaternion().identity().slerp(fullDelta, 0.42);
             rotationPointer.lastPoint.copy(nextPoint);
           } else {
-            const dx = (event.clientX - rotationPointer.startX) / Math.max(1, rect.width);
-            const dy = (rotationPointer.startY - event.clientY) / Math.max(1, rect.height);
-            const yaw = rotationPointer.startYaw + dx * Math.PI * 0.55;
-            const pitch = Math.max(-1.52, Math.min(1.52,
-              rotationPointer.startPitch - dy * Math.PI * 0.55));
-            // Compose only two independent rotations: yaw around the vertical
-            // axis, then pitch around the horizontal axis. No roll or diagonal
-            // trackball component is possible while Freespin is disabled.
+            const dxPixels = event.clientX - rotationPointer.startX;
+            const dyPixels = event.clientY - rotationPointer.startY;
+
+            // Choose one axis from the first deliberate movement and keep it
+            // for the entire drag. Diagonal finger movement can never drive
+            // yaw and pitch together in normal mode.
+            if (!rotationPointer.axis && Math.max(Math.abs(dxPixels), Math.abs(dyPixels)) >= 7) {
+              rotationPointer.axis = Math.abs(dxPixels) >= Math.abs(dyPixels)
+                ? "horizontal" : "vertical";
+            }
+
+            let yaw = rotationPointer.startYaw;
+            let pitch = rotationPointer.startPitch;
+            if (rotationPointer.axis === "horizontal") {
+              yaw += (dxPixels / Math.max(1, rect.width)) * Math.PI * 0.55;
+            } else if (rotationPointer.axis === "vertical") {
+              pitch = Math.max(-1.52, Math.min(1.52,
+                pitch - (dyPixels / Math.max(1, rect.height)) * Math.PI * 0.55));
+            }
             setConstrainedRotation(rotationPointer.pivot, yaw, pitch);
             return;
           }
