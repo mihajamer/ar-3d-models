@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 8.1</div>
+  <div id="version-label">AR Studio · Version 8.2</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -108,112 +108,198 @@
         canvasPrototype.getContext = originalGetContext;
       }
 
-      // Version 8 welcome screen: replace the generic empty-state card with
-      // the LES logo and two centred actions. Keep the existing wired buttons,
-      // so their original AR and model-browser behaviour is unchanged.
-      const welcomeStyle = document.createElement("style");
-      welcomeStyle.textContent = `
+      // Version 8.2 landing screen. The preview canvas stays interactive underneath:
+      // the logo and actions move to the edges once a model has been added.
+      const landingStyle = document.createElement("style");
+      landingStyle.textContent = `
         #studio .ars-root {
-          background: #fff;
-          color: #202124;
+          background:
+            radial-gradient(52% 42% at 50% 48%, rgba(37, 99, 235, 0.075), transparent 82%),
+            linear-gradient(180deg, #fcfdff 0%, #f3f6fb 100%);
+          color: #172033;
           color-scheme: light;
-          --ars-ink: #202124;
-          --ars-ink-dim: #5f6368;
-          --ars-ink-faint: #777b80;
-          --ars-line: rgba(0, 0, 0, 0.14);
+          --ars-accent: #2563eb;
+          --ars-ink: #172033;
+          --ars-ink-dim: #647084;
+          --ars-ink-faint: #8792a3;
+          --ars-line: rgba(25, 39, 62, 0.12);
           --ars-panel: rgba(255, 255, 255, 0.96);
         }
-        #studio .ars-root.is-welcome:not(.is-xr) .ars-top,
-        #studio .ars-root.is-welcome:not(.is-xr) .ars-dock {
+        #studio .ars-root.is-landing:not(.is-xr) .ars-top,
+        #studio .ars-root.is-landing:not(.is-xr) .ars-dock {
           display: none !important;
         }
-        #studio .ars-root.is-welcome .ars-empty {
-          padding: 20px;
-          background: #fff;
+        #studio .ars-root.is-landing .ars-landing {
+          position: absolute;
+          inset: 0;
+          z-index: 8;
+          pointer-events: none;
         }
-        #studio .ars-root.is-welcome .ars-empty-card {
-          width: 100%;
-          height: 100%;
-          max-width: none;
+        #studio .ars-landing[hidden] { display: none !important; }
+        #studio .ars-landing-header {
+          position: absolute;
+          top: 50%;
+          left: 50%;
+          display: flex;
+          align-items: center;
           justify-content: center;
-          gap: 0;
-          padding: 24px 20px;
-          border: 0;
-          border-radius: 0;
-          background: #fff;
-          backdrop-filter: none;
+          width: 100%;
+          transform: translate(-50%, calc(-50% - 80px));
+          transition: transform 560ms cubic-bezier(.2,.75,.2,1);
+          pointer-events: none;
         }
         #studio .ars-welcome-logo {
           display: block;
-          width: min(72vw, 320px, 34vh);
-          height: min(72vw, 320px, 34vh);
-          padding: 22px;
+          width: clamp(112px, 30vw, 154px);
+          height: clamp(112px, 30vw, 154px);
+          padding: 17px;
+          border: 1px solid rgba(17, 24, 39, 0.055);
           border-radius: 50%;
           background: #fff;
           object-fit: contain;
-          margin: 0 0 34px;
-          box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+          box-shadow: 0 12px 34px rgba(30, 48, 78, 0.12);
+          transition: width 560ms cubic-bezier(.2,.75,.2,1),
+                      height 560ms cubic-bezier(.2,.75,.2,1),
+                      padding 560ms cubic-bezier(.2,.75,.2,1);
         }
-        #studio .ars-welcome-actions {
+        #studio .ars-landing-actions {
+          position: absolute;
+          top: 50%;
+          left: 50%;
           display: flex;
           flex-direction: column;
           align-items: stretch;
-          gap: 14px;
-          width: min(270px, 78vw);
+          gap: 11px;
+          width: min(310px, calc(100vw - 48px));
+          transform: translate(-50%, 18px);
+          transition: transform 560ms cubic-bezier(.2,.75,.2,1);
+          pointer-events: auto;
         }
-        #studio .ars-welcome-actions .ars-btn {
+        #studio .ars-landing-actions .ars-btn {
+          display: flex;
           width: 100%;
-          min-height: 50px;
+          min-height: 53px;
+          align-items: center;
           justify-content: center;
-          border-radius: 12px;
-          font-size: 16px;
+          border-radius: 15px;
+          font-size: 15px;
+          font-weight: 700;
+          letter-spacing: 0.01em;
+          box-shadow: 0 7px 22px rgba(24, 42, 72, 0.09);
         }
-        #studio .ars-root:not(.is-welcome) {
-          background: #fff;
+        #studio .ars-landing-add {
+          color: #fff !important;
+          background: linear-gradient(135deg, #3478ed, #215bd2) !important;
+          border: 1px solid #2865dc !important;
         }
-        #studio .ars-root:not(.is-welcome) .ars-dock {
+        #studio .ars-landing-ar {
+          color: #1d2b42 !important;
+          background: rgba(255, 255, 255, 0.94) !important;
+          border: 1px solid rgba(34, 52, 79, 0.14) !important;
+        }
+        #studio .ars-landing-clear {
+          color: #536176 !important;
+          background: rgba(255, 255, 255, 0.94) !important;
+          border: 1px solid rgba(34, 52, 79, 0.13) !important;
+        }
+        #studio .ars-root.is-landing.has-model .ars-landing-header {
+          transform: translate(-50%, calc(50% - 50vh + env(safe-area-inset-top, 0px) + 18px));
+          transform: translate(-50%, calc(50% - 50dvh + env(safe-area-inset-top, 0px) + 18px));
+        }
+        #studio .ars-root.is-landing.has-model .ars-welcome-logo {
+          width: 86px;
+          height: 86px;
+          padding: 10px;
+        }
+        #studio .ars-root.is-landing.has-model .ars-landing-actions {
+          transform: translate(-50%, calc(50vh - 100% - env(safe-area-inset-bottom, 0px) - 18px));
+          transform: translate(-50%, calc(50dvh - 100% - env(safe-area-inset-bottom, 0px) - 18px));
+        }
+        #studio .ars-root.is-landing.has-model .ars-landing-add {
+          display: none !important;
+        }
+        #studio .ars-root.is-landing.has-model .ars-landing-ar {
+          color: #fff !important;
+          background: linear-gradient(135deg, #3478ed, #215bd2) !important;
+          border-color: #2865dc !important;
+        }
+        #studio .ars-root.is-landing.has-model .ars-selbar {
+          bottom: calc(env(safe-area-inset-bottom, 0px) + 146px);
+        }
+        #studio .ars-root.is-landing.has-model .ars-status {
+          bottom: calc(env(safe-area-inset-bottom, 0px) + 198px);
+          max-width: min(90vw, 560px);
+        }
+        #studio .ars-root:not(.is-xr) .ars-dock {
           background: linear-gradient(to top, rgba(255,255,255,.96), rgba(255,255,255,0));
         }
+        @media (max-height: 620px) {
+          #studio .ars-landing-actions .ars-btn { min-height: 46px; }
+          #studio .ars-welcome-logo {
+            width: 104px;
+            height: 104px;
+            padding: 12px;
+          }
+          #studio .ars-root.is-landing.has-model .ars-welcome-logo {
+            width: 70px;
+            height: 70px;
+            padding: 8px;
+          }
+        }
       `;
-      document.head.appendChild(welcomeStyle);
+      document.head.appendChild(landingStyle);
 
-      const emptyCard = studio.ui.empty.querySelector(".ars-empty-card");
+      const landing = document.createElement("div");
+      landing.className = "ars-landing";
+      const landingHeader = document.createElement("div");
+      landingHeader.className = "ars-landing-header";
       const welcomeLogo = document.createElement("img");
       welcomeLogo.className = "ars-welcome-logo";
       welcomeLogo.src = "LES_znak.png";
       welcomeLogo.alt = "LES logo";
+      landingHeader.appendChild(welcomeLogo);
+
       const welcomeActions = document.createElement("div");
-      welcomeActions.className = "ars-welcome-actions";
+      welcomeActions.className = "ars-landing-actions";
 
       // The separate camera-preview controls are not used in this project.
       studio.ui.cameraBtn.hidden = true;
       studio.ui.emptyCamera.hidden = true;
 
-      studio.ui.emptyAdd.className = "ars-btn ars-btn-primary";
-      studio.ui.emptyAdd.textContent = "Add";
-      studio.ui.xrBtn.className = "ars-btn ars-btn-primary ars-welcome-ar";
-      welcomeActions.append(studio.ui.emptyAdd, studio.ui.xrBtn);
-      emptyCard.replaceChildren(welcomeLogo, welcomeActions);
+      // Reuse the library's original event-wired controls.
+      studio.ui.emptyAdd.className = "ars-btn ars-landing-add";
+      studio.ui.emptyAdd.textContent = "Add model";
+      studio.ui.xrBtn.className = "ars-btn ars-landing-ar";
+      studio.ui.clearBtn.className = "ars-btn ars-landing-clear";
+      studio.ui.clearBtn.textContent = "Remove model";
+      studio.ui.clearBtn.setAttribute("aria-label", "Remove model from the preview");
+      welcomeActions.append(studio.ui.emptyAdd, studio.ui.xrBtn, studio.ui.clearBtn);
+      landing.append(landingHeader, welcomeActions);
+      studio.ui.hud.appendChild(landing);
 
-      // AR is centred on the welcome screen, then returns to the top bar once
-      // a model is present. Moving the original node preserves its click logic
-      // and the library's dynamic supported/unsupported visibility state.
-      function syncWelcomeLayout() {
-        // The empty state is hidden by the library during immersive AR, but
-        // its hidden attribute is not changed. Treat XR as an active app view
-        // so the normal top bar and dock remain visible in the DOM overlay.
+      // The library still updates this detached empty-state node internally;
+      // removing it keeps it from covering the live preview canvas.
+      studio.ui.empty.remove();
+
+      function syncLandingLayout() {
         const isXr = studio.ui.root.classList.contains("is-xr");
-        const isWelcome = !studio.ui.empty.hidden && !isXr;
-        studio.ui.root.classList.toggle("is-welcome", isWelcome);
-        const destination = isWelcome ? welcomeActions : studio.ui.top;
-        if (studio.ui.xrBtn.parentElement !== destination) {
-          destination.appendChild(studio.ui.xrBtn);
+        const hasModel = studio.placements.length > 0;
+        studio.ui.root.classList.toggle("is-landing", !isXr);
+        studio.ui.root.classList.toggle("has-model", hasModel);
+        landing.hidden = isXr;
+
+        if (isXr) {
+          if (studio.ui.xrBtn.parentElement !== studio.ui.top) studio.ui.top.appendChild(studio.ui.xrBtn);
+          if (studio.ui.clearBtn.parentElement !== studio.ui.dock) studio.ui.dock.appendChild(studio.ui.clearBtn);
+        } else {
+          if (studio.ui.xrBtn.parentElement !== welcomeActions) welcomeActions.insertBefore(studio.ui.xrBtn, studio.ui.clearBtn);
+          if (studio.ui.clearBtn.parentElement !== welcomeActions) welcomeActions.appendChild(studio.ui.clearBtn);
         }
       }
-      const welcomeObserver = new MutationObserver(syncWelcomeLayout);
-      welcomeObserver.observe(studio.ui.empty, { attributes: true, attributeFilter: ["hidden"] });
-      welcomeObserver.observe(studio.ui.root, { attributes: true, attributeFilter: ["class"] });
-      syncWelcomeLayout();
+
+      const landingObserver = new MutationObserver(syncLandingLayout);
+      landingObserver.observe(studio.ui.root, { attributes: true, attributeFilter: ["class"] });
+      syncLandingLayout();
 
       // A clean white preview surface: the decorative floor grid and dark fog
       // are not needed for this single-model presentation.
@@ -332,9 +418,21 @@
         }
       }
 
+      if (typeof studio.on === "function") {
+        studio.on("add", syncLandingLayout);
+        studio.on("remove", () => {
+          syncLandingLayout();
+          setArAddControls(studio.xrSession, !!studio.xrSession?._hasHit);
+        });
+        studio.on("clear", () => {
+          syncLandingLayout();
+          setArAddControls(studio.xrSession, !!studio.xrSession?._hasHit);
+        });
+      }
+
       studio._addModel = async function (model, options = {}) {
         const url = String(model?.src || "").trim();
-        const useWebXRFlow = this.arMode === "webxr" || !!this.xrSession;
+        const useWebXRFlow = !!this.xrSession;
 
         if (useWebXRFlow && !options.remote && url) {
           const xr = this.xrSession;
@@ -387,20 +485,36 @@
         }
 
         pendingPlacements += 1;
+        setArAddControls(null, false);
         try {
-          return await originalAddModel(model, options);
+          const placement = await originalAddModel(model, options);
+          if (placement) {
+            // Keep the preview object itself: WebXR can move this same instance
+            // to the detected floor instead of leaving a duplicate behind.
+            placement._landingPreview = true;
+            this._setStatus("Drag the model to move it. Drag the background to look around; use two fingers to rotate and resize.");
+          }
+          return placement;
         } finally {
           pendingPlacements -= 1;
+          setArAddControls(this.xrSession, !!this.xrSession?._hasHit);
         }
       };
 
       const originalArmedContent = studio._armedContent.bind(studio);
       studio._armedContent = function () {
-        // The catalogue model already exists in the preview scene. Limit only
-        // the number of objects placed into the live XR session, not that source.
         if ((this.xrSession?.placedCount || 0) >= 1) {
           this._setStatus("Only one model is allowed in AR.", { warn: true });
           return null;
+        }
+
+        // If a model is already being inspected on the landing screen, reuse
+        // that very group for the first AR placement. This avoids a second copy.
+        const preview = this.placements.find((placement) => placement._landingPreview);
+        if (preview) {
+          preview._landingPreview = false;
+          preview.group.visible = true;
+          return preview.group;
         }
         return originalArmedContent();
       };
@@ -1059,6 +1173,13 @@
 
       const originalToggleXR = studio._toggleXR.bind(studio);
       studio._toggleXR = async function (...args) {
+        const enteringXr = !this.xrSession;
+        const previewVisibility = enteringXr
+          ? this.placements.filter((placement) => placement._landingPreview)
+              .map((placement) => ({ placement, visible: placement.group.visible }))
+          : [];
+        for (const item of previewVisibility) item.placement.group.visible = false;
+
         const xrApi = navigator.xr;
         const hadOwnRequestSession = Object.prototype.hasOwnProperty.call(xrApi, "requestSession");
         const originalRequestSession = xrApi.requestSession;
@@ -1092,7 +1213,25 @@
         }
 
         const xr = this.xrSession;
-        if (!xr) return;
+        if (!xr) {
+          for (const item of previewVisibility) {
+            if (this.placements.includes(item.placement) && item.placement._landingPreview) {
+              item.placement.group.visible = item.visible;
+            }
+          }
+          syncLandingLayout();
+          return;
+        }
+
+        // If the user exits AR before placing the preview, reveal it again.
+        xr._session?.addEventListener("end", () => {
+          for (const item of previewVisibility) {
+            if (this.placements.includes(item.placement) && item.placement._landingPreview) {
+              item.placement.group.visible = item.visible;
+            }
+          }
+          syncLandingLayout();
+        }, { once: true });
 
         // The Add controls stay locked until the hit-test has a live floor
         // result (the visible placement circle). They lock again once a model
@@ -1158,6 +1297,8 @@
               control.removeAttribute("title");
             }
           }
+          setArAddControls(null, false);
+          syncLandingLayout();
         }, { once: true });
       };
 
