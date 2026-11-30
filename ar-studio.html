@@ -203,8 +203,8 @@
           border: 1px solid rgba(34, 52, 79, 0.13) !important;
         }
         #studio .ars-root.is-landing.has-model .ars-landing-header {
-          transform: translate(-50%, calc(50% - 50vh + env(safe-area-inset-top, 0px) + 18px));
-          transform: translate(-50%, calc(50% - 50dvh + env(safe-area-inset-top, 0px) + 18px));
+          transform: translate(-50%, calc(-50vh + env(safe-area-inset-top, 0px) + 18px));
+          transform: translate(-50%, calc(-50dvh + env(safe-area-inset-top, 0px) + 18px));
         }
         #studio .ars-root.is-landing.has-model .ars-welcome-logo {
           width: 86px;
@@ -291,9 +291,15 @@
         if (isXr) {
           if (studio.ui.xrBtn.parentElement !== studio.ui.top) studio.ui.top.appendChild(studio.ui.xrBtn);
           if (studio.ui.clearBtn.parentElement !== studio.ui.dock) studio.ui.dock.appendChild(studio.ui.clearBtn);
+          studio.ui.clearBtn.className = "ars-icon-btn";
+          studio.ui.clearBtn.textContent = "Clear";
+          studio.ui.clearBtn.setAttribute("aria-label", "Remove every model from the scene");
         } else {
           if (studio.ui.xrBtn.parentElement !== welcomeActions) welcomeActions.insertBefore(studio.ui.xrBtn, studio.ui.clearBtn);
           if (studio.ui.clearBtn.parentElement !== welcomeActions) welcomeActions.appendChild(studio.ui.clearBtn);
+          studio.ui.clearBtn.className = "ars-btn ars-landing-clear";
+          studio.ui.clearBtn.textContent = "Remove model";
+          studio.ui.clearBtn.setAttribute("aria-label", "Remove model from the preview");
         }
       }
 
