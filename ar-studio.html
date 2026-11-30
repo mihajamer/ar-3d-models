@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 9.0</div>
+  <div id="version-label">AR Studio · Version 9.1</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -847,7 +847,7 @@
         Object.assign(rotationBall.style, {
           position: "absolute",
           left: "14px",
-          bottom: "calc(env(safe-area-inset-bottom, 0px) + 18px)",
+          bottom: "calc(env(safe-area-inset-bottom, 0px) + 112px)",
           width: "104px",
           height: "104px",
           zIndex: "100002",
@@ -879,6 +879,42 @@
         rotationBall.appendChild(rotationBallMark);
         root.appendChild(rotationBall);
 
+        // Free-spin unlocks the full virtual trackball. Normal mode constrains
+        // rotation to horizontal yaw and vertical pitch only.
+        const freeSpinToggle = document.createElement("button");
+        freeSpinToggle.type = "button";
+        freeSpinToggle.dataset.xrUi = "true";
+        freeSpinToggle.textContent = "Free spin: Off";
+        freeSpinToggle.setAttribute("aria-pressed", "false");
+        Object.assign(freeSpinToggle.style, {
+          position: "absolute",
+          left: "14px",
+          bottom: "calc(env(safe-area-inset-bottom, 0px) + 222px)",
+          zIndex: "100002",
+          minWidth: "104px",
+          padding: "9px 11px",
+          border: "1px solid rgba(255,255,255,0.35)",
+          borderRadius: "18px",
+          background: "rgba(12,16,25,0.88)",
+          color: "#fff",
+          font: "600 12px Arial, sans-serif",
+          pointerEvents: "auto",
+          touchAction: "manipulation"
+        });
+        let freeSpinEnabled = false;
+        freeSpinToggle.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          freeSpinEnabled = !freeSpinEnabled;
+          freeSpinToggle.setAttribute("aria-pressed", String(freeSpinEnabled));
+          freeSpinToggle.textContent = freeSpinEnabled ? "Free spin: On" : "Free spin: Off";
+          freeSpinToggle.style.background = freeSpinEnabled
+            ? "rgba(37,99,235,0.94)" : "rgba(12,16,25,0.88)";
+          rotationPointer = null;
+          rotationBall.style.cursor = "grab";
+        });
+        root.appendChild(freeSpinToggle);
+
         // Retractable height wheel; its visible ticks move as the user drags
         // vertically or scrolls, with a clamped internal range of 0–500 cm.
         
@@ -897,8 +933,7 @@
           transition: "transform 180ms ease"
         });
         const heightPanel = document.createElement("div");
-        Object.assign(heightPanel.style, {
-          display: "flex",
+        Object.assign(heightPanel.style, {          display: "flex",
           flexDirection: "column",
           alignItems: "center",
           gap: "7px",
@@ -1303,6 +1338,7 @@
           infoToggle.remove();
           anchorToggle.remove();
           rotationBall.remove();
+          freeSpinToggle.remove();
           heightControl.remove();
           infoPanel.remove();
           for (const marker of infoMarkers) marker.remove();
@@ -1336,6 +1372,8 @@
             pointerId: event.pointerId,
             model,
             pivot,
+            lastX: event.clientX,
+            lastY: event.clientY,
             lastPoint: trackballPoint(event.clientX, event.clientY, rect)
           };
           rotationBall.style.cursor = "grabbing";
@@ -1347,17 +1385,35 @@
           const model = rotationPointer.model;
           if (!studio.placements.includes(model) || xr._ended) return;
           const rect = rotationBall.getBoundingClientRect();
-          const nextPoint = trackballPoint(event.clientX, event.clientY, rect);
           const Quaternion = model.group.quaternion.constructor;
-          const deltaCamera = new Quaternion().setFromUnitVectors(rotationPointer.lastPoint, nextPoint);
           const xrCamera = renderer.xr.getCamera(xr._camera);
           const viewCamera = xrCamera.cameras?.[0] || xrCamera;
           const cameraQ = viewCamera.getWorldQuaternion(new Quaternion());
-          const deltaWorld = cameraQ.clone().multiply(deltaCamera).multiply(cameraQ.clone().invert());
           const parentQ = model.group.quaternion.clone();
+          let deltaWorld;
+
+          if (freeSpinEnabled) {
+            const nextPoint = trackballPoint(event.clientX, event.clientY, rect);
+            const deltaCamera = new Quaternion().setFromUnitVectors(rotationPointer.lastPoint, nextPoint);
+            const fullDelta = cameraQ.clone().multiply(deltaCamera).multiply(cameraQ.clone().invert());
+            // Reduce angular response to make fine positioning easier.
+            deltaWorld = new Quaternion().identity().slerp(fullDelta, 0.42);
+            rotationPointer.lastPoint.copy(nextPoint);
+          } else {
+            const dx = (event.clientX - rotationPointer.lastX) / Math.max(1, rect.width);
+            const dy = (rotationPointer.lastY - event.clientY) / Math.max(1, rect.height);
+            const yaw = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -dx * Math.PI * 1.25);
+            const cameraRight = new Vector3(1, 0, 0).applyQuaternion(cameraQ).normalize();
+            const pitch = new Quaternion().setFromAxisAngle(cameraRight, dy * Math.PI * 1.25);
+            const fullDelta = yaw.multiply(pitch);
+            // Slower response in constrained mode as well.
+            deltaWorld = new Quaternion().identity().slerp(fullDelta, 0.42);
+          }
+
           const deltaLocal = parentQ.clone().invert().multiply(deltaWorld).multiply(parentQ);
           rotationPointer.pivot.quaternion.premultiply(deltaLocal);
-          rotationPointer.lastPoint.copy(nextPoint);
+          rotationPointer.lastX = event.clientX;
+          rotationPointer.lastY = event.clientY;
         });
         const endRotationPointer = (event) => {
           if (!rotationPointer || (event && rotationPointer.pointerId !== event.pointerId)) return;
