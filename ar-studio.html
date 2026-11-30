@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 8.2</div>
+  <div id="version-label">AR Studio · Version 8.3</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -148,19 +148,28 @@
           transition: transform 560ms cubic-bezier(.2,.75,.2,1);
           pointer-events: none;
         }
-        #studio .ars-welcome-logo {
-          display: block;
-          width: clamp(112px, 30vw, 154px);
-          height: clamp(112px, 30vw, 154px);
+        #studio .ars-logo-badge {
+          display: grid;
+          place-items: center;
+          width: clamp(144px, 32vw, 166px);
+          height: clamp(144px, 32vw, 166px);
           padding: 17px;
-          border: 1px solid rgba(17, 24, 39, 0.055);
-          border-radius: 50%;
+          border: 1px solid rgba(17, 24, 39, 0.10);
+          border-radius: 28px;
           background: #fff;
-          object-fit: contain;
-          box-shadow: 0 12px 34px rgba(30, 48, 78, 0.12);
+          box-shadow: 0 12px 34px rgba(30, 48, 78, 0.14);
           transition: width 560ms cubic-bezier(.2,.75,.2,1),
                       height 560ms cubic-bezier(.2,.75,.2,1),
-                      padding 560ms cubic-bezier(.2,.75,.2,1);
+                      padding 560ms cubic-bezier(.2,.75,.2,1),
+                      border-radius 560ms cubic-bezier(.2,.75,.2,1);
+        }
+        #studio .ars-welcome-logo {
+          display: block;
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+          background: #fff;
+          image-rendering: auto;
         }
         #studio .ars-landing-actions {
           position: absolute;
@@ -206,10 +215,11 @@
           transform: translate(-50%, calc(-50vh + env(safe-area-inset-top, 0px) + 61px));
           transform: translate(-50%, calc(-50dvh + env(safe-area-inset-top, 0px) + 61px));
         }
-        #studio .ars-root.is-landing.has-model .ars-welcome-logo {
-          width: 86px;
-          height: 86px;
+        #studio .ars-root.is-landing.has-model .ars-logo-badge {
+          width: 82px;
+          height: 82px;
           padding: 10px;
+          border-radius: 19px;
         }
         #studio .ars-root.is-landing.has-model .ars-landing-actions {
           transform: translate(-50%, calc(50vh - 100% - env(safe-area-inset-bottom, 0px) - 18px));
@@ -235,12 +245,12 @@
         }
         @media (max-height: 620px) {
           #studio .ars-landing-actions .ars-btn { min-height: 46px; }
-          #studio .ars-welcome-logo {
-            width: 104px;
-            height: 104px;
-            padding: 12px;
+          #studio .ars-logo-badge {
+            width: 132px;
+            height: 132px;
+            padding: 14px;
           }
-          #studio .ars-root.is-landing.has-model .ars-welcome-logo {
+          #studio .ars-root.is-landing.has-model .ars-logo-badge {
             width: 70px;
             height: 70px;
             padding: 8px;
@@ -253,11 +263,14 @@
       landing.className = "ars-landing";
       const landingHeader = document.createElement("div");
       landingHeader.className = "ars-landing-header";
+      const logoBadge = document.createElement("div");
+      logoBadge.className = "ars-logo-badge";
       const welcomeLogo = document.createElement("img");
       welcomeLogo.className = "ars-welcome-logo";
       welcomeLogo.src = "LES_znak.png";
       welcomeLogo.alt = "LES logo";
-      landingHeader.appendChild(welcomeLogo);
+      logoBadge.appendChild(welcomeLogo);
+      landingHeader.appendChild(logoBadge);
 
       const welcomeActions = document.createElement("div");
       welcomeActions.className = "ars-landing-actions";
@@ -306,6 +319,108 @@
       const landingObserver = new MutationObserver(syncLandingLayout);
       landingObserver.observe(studio.ui.root, { attributes: true, attributeFilter: ["class"] });
       syncLandingLayout();
+
+      // Restrict the ordinary preview to rotation-only model interaction.
+      // Dragging a model changes its yaw; dragging empty space still orbits the view.
+      const originalPreviewPointerDown = studio._onPointerDown.bind(studio);
+      const originalPreviewPointerMove = studio._onPointerMove.bind(studio);
+      studio._onPointerDown = function (event) {
+        originalPreviewPointerDown(event);
+        if (this._pointer?.placement) {
+          this._pointer.rotateOnly = true;
+          this._pointer.baseYaw = this._pointer.placement.yaw ?? this._pointer.placement.group.rotation.y;
+        }
+      };
+      studio._onPointerMove = function (event) {
+        const down = this._pointer;
+        if (!down?.rotateOnly || this.xrSession) {
+          originalPreviewPointerMove(event);
+          return;
+        }
+
+        const dx = event.clientX - down.x;
+        const dy = event.clientY - down.y;
+        if (Math.hypot(dx, dy) > 6) down.moved = true;
+        if (!down.moved) return;
+
+        const placement = down.placement;
+        placement.yaw = down.baseYaw + dx * 0.009;
+        placement.group.rotation.y = placement.yaw;
+        if (this.selected === placement) this._positionSelRing();
+        this._netBroadcastTransform(placement);
+      };
+
+      // Two-finger twist remains available on touch screens, but pinch distance
+      // is deliberately ignored so the preview model cannot be resized.
+      studio._previewRotationGesture = null;
+      const originalPreviewTouchStart = studio._onTouchStart.bind(studio);
+      const originalPreviewTouchMove = studio._onTouchMove.bind(studio);
+      const originalPreviewTouchEnd = studio._onTouchEnd.bind(studio);
+      studio._onTouchStart = function (event) {
+        if (this.xrSession || event.touches.length !== 2) {
+          originalPreviewTouchStart(event);
+          return;
+        }
+
+        const target = this._gestureTarget();
+        this._pointer = null;
+        this._pinch.active = false;
+        this._previewRotationGesture = target ? {
+          placement: target,
+          startAngle: Math.atan2(
+            event.touches[1].clientY - event.touches[0].clientY,
+            event.touches[1].clientX - event.touches[0].clientX
+          ),
+          baseYaw: target.yaw
+        } : null;
+      };
+      studio._onTouchMove = function (event) {
+        if (this.xrSession || event.touches.length !== 2) {
+          originalPreviewTouchMove(event);
+          return;
+        }
+        const gesture = this._previewRotationGesture;
+        if (!gesture) return;
+
+        const angle = Math.atan2(
+          event.touches[1].clientY - event.touches[0].clientY,
+          event.touches[1].clientX - event.touches[0].clientX
+        );
+        let delta = angle - gesture.startAngle;
+        if (delta > Math.PI) delta -= Math.PI * 2;
+        if (delta < -Math.PI) delta += Math.PI * 2;
+
+        gesture.placement.yaw = gesture.baseYaw + delta;
+        gesture.placement.group.rotation.y = gesture.placement.yaw;
+        if (this.selected === gesture.placement) this._positionSelRing();
+        this._netBroadcastTransform(gesture.placement);
+      };
+      studio._onTouchEnd = function () {
+        const gesture = this._previewRotationGesture;
+        if (!gesture) {
+          originalPreviewTouchEnd();
+          return;
+        }
+        gesture.placement._lastNetSend = 0;
+        this._netBroadcastTransform(gesture.placement);
+        this._saveScene();
+        this._previewRotationGesture = null;
+        this._pinch.active = false;
+        this._pinchEndedAt = performance.now();
+      };
+
+      // Arrow-key nudging would move the model, so retain keyboard rotation and
+      // removal while disabling only the position-changing shortcuts.
+      const originalPreviewKeyDown = studio._onKeyDown;
+      document.removeEventListener("keydown", originalPreviewKeyDown);
+      studio._onKeyDown = function (event) {
+        if (!this.xrSession && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+          event.preventDefault();
+          return;
+        }
+        originalPreviewKeyDown(event);
+      }.bind(studio);
+      document.addEventListener("keydown", studio._onKeyDown);
 
       // A clean white preview surface: the decorative floor grid and dark fog
       // are not needed for this single-model presentation.
@@ -498,7 +613,7 @@
             // Keep the preview object itself: WebXR can move this same instance
             // to the detected floor instead of leaving a duplicate behind.
             placement._landingPreview = true;
-            this._setStatus("Drag the model to move it. Drag the background to look around; use two fingers to rotate and resize.");
+            this._setStatus("Drag the model to rotate it. Drag the background to look around.");
           }
           return placement;
         } finally {
