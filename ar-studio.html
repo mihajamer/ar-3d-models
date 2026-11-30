@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 8.3</div>
+  <div id="version-label">AR Studio · Version 8.4</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -320,20 +320,41 @@
       landingObserver.observe(studio.ui.root, { attributes: true, attributeFilter: ["class"] });
       syncLandingLayout();
 
-      // Restrict the ordinary preview to rotation-only model interaction.
-      // Dragging a model changes its yaw; dragging empty space still orbits the view.
+      // One-finger virtual trackball rotation for the normal preview.
+      // Dragging the background continues to use the library's camera orbit.
+      function getPreviewPivot(placement) {
+        return placement?.group?.userData?._previewPivot || placement?.group;
+      }
+
+      function getTrackballPoint(studioInstance, clientX, clientY) {
+        const viewport = studioInstance._viewportSize();
+        const Vector3 = studioInstance.camera.position.constructor;
+        const radius = Math.max(1, Math.min(viewport.width, viewport.height) * 0.5);
+        const x = (clientX - (viewport.left + viewport.width * 0.5)) / radius;
+        const y = ((viewport.top + viewport.height * 0.5) - clientY) / radius;
+        const distanceSq = x * x + y * y;
+        const z = distanceSq < 0.5
+          ? Math.sqrt(1 - distanceSq)
+          : 0.5 / Math.sqrt(distanceSq);
+        return new Vector3(x, y, z).normalize();
+      }
+
       const originalPreviewPointerDown = studio._onPointerDown.bind(studio);
       const originalPreviewPointerMove = studio._onPointerMove.bind(studio);
+
       studio._onPointerDown = function (event) {
         originalPreviewPointerDown(event);
-        if (this._pointer?.placement) {
-          this._pointer.rotateOnly = true;
-          this._pointer.baseYaw = this._pointer.placement.yaw ?? this._pointer.placement.group.rotation.y;
+        const down = this._pointer;
+        if (!this.xrSession && down?.placement) {
+          down.trackballLast = getTrackballPoint(this, event.clientX, event.clientY);
+          down.lastX = event.clientX;
+          down.lastY = event.clientY;
         }
       };
+
       studio._onPointerMove = function (event) {
         const down = this._pointer;
-        if (!down?.rotateOnly || this.xrSession) {
+        if (!down?.trackballLast || this.xrSession) {
           originalPreviewPointerMove(event);
           return;
         }
@@ -344,69 +365,64 @@
         if (!down.moved) return;
 
         const placement = down.placement;
-        placement.yaw = down.baseYaw + dx * 0.009;
-        placement.group.rotation.y = placement.yaw;
+        const pivot = getPreviewPivot(placement);
+        if (!pivot) return;
+
+        const nextPoint = getTrackballPoint(this, event.clientX, event.clientY);
+        const Quaternion = placement.group.quaternion.constructor;
+        const deltaCamera = new Quaternion().setFromUnitVectors(down.trackballLast, nextPoint);
+
+        // Convert the trackball's camera-space rotation into world space, then
+        // into the model root's local coordinates before rotating the pivot.
+        const cameraRotation = this.camera.quaternion.clone();
+        const deltaWorld = cameraRotation.clone()
+          .multiply(deltaCamera)
+          .multiply(cameraRotation.clone().invert());
+        const parentRotation = placement.group.quaternion.clone();
+        const deltaLocal = parentRotation.clone()
+          .invert()
+          .multiply(deltaWorld)
+          .multiply(parentRotation);
+
+        pivot.quaternion.premultiply(deltaLocal);
+        down.trackballLast.copy(nextPoint);
+        down.lastX = event.clientX;
+        down.lastY = event.clientY;
         if (this.selected === placement) this._positionSelRing();
-        this._netBroadcastTransform(placement);
       };
 
-      // Two-finger twist remains available on touch screens, but pinch distance
-      // is deliberately ignored so the preview model cannot be resized.
-      studio._previewRotationGesture = null;
+      // Disable the old two-finger pinch/twist preview path. A single finger
+      // now performs the full trackball rotation; WebXR keeps its own gestures.
       const originalPreviewTouchStart = studio._onTouchStart.bind(studio);
       const originalPreviewTouchMove = studio._onTouchMove.bind(studio);
       const originalPreviewTouchEnd = studio._onTouchEnd.bind(studio);
+
       studio._onTouchStart = function (event) {
-        if (this.xrSession || event.touches.length !== 2) {
+        if (this.xrSession) {
           originalPreviewTouchStart(event);
           return;
         }
-
-        const target = this._gestureTarget();
-        this._pointer = null;
-        this._pinch.active = false;
-        this._previewRotationGesture = target ? {
-          placement: target,
-          startAngle: Math.atan2(
-            event.touches[1].clientY - event.touches[0].clientY,
-            event.touches[1].clientX - event.touches[0].clientX
-          ),
-          baseYaw: target.yaw
-        } : null;
+        if (event.touches.length > 1) {
+          this._pointer = null;
+          this._pinch.active = false;
+          this._twist = null;
+        }
       };
       studio._onTouchMove = function (event) {
-        if (this.xrSession || event.touches.length !== 2) {
+        if (this.xrSession) {
           originalPreviewTouchMove(event);
           return;
         }
-        const gesture = this._previewRotationGesture;
-        if (!gesture) return;
-
-        const angle = Math.atan2(
-          event.touches[1].clientY - event.touches[0].clientY,
-          event.touches[1].clientX - event.touches[0].clientX
-        );
-        let delta = angle - gesture.startAngle;
-        if (delta > Math.PI) delta -= Math.PI * 2;
-        if (delta < -Math.PI) delta += Math.PI * 2;
-
-        gesture.placement.yaw = gesture.baseYaw + delta;
-        gesture.placement.group.rotation.y = gesture.placement.yaw;
-        if (this.selected === gesture.placement) this._positionSelRing();
-        this._netBroadcastTransform(gesture.placement);
+        // No preview scaling or multi-touch movement.
+        if (event.touches.length > 1) return;
       };
       studio._onTouchEnd = function () {
-        const gesture = this._previewRotationGesture;
-        if (!gesture) {
+        if (this.xrSession) {
           originalPreviewTouchEnd();
           return;
         }
-        gesture.placement._lastNetSend = 0;
-        this._netBroadcastTransform(gesture.placement);
-        this._saveScene();
-        this._previewRotationGesture = null;
         this._pinch.active = false;
-        this._pinchEndedAt = performance.now();
+        this._twist = null;
       };
 
       // Arrow-key nudging would move the model, so retain keyboard rotation and
@@ -499,9 +515,29 @@
         const result = originalInstantiate(tpl, src);
         const inner = result.group.children?.[0];
         if (inner) {
-          const center = getHorizontalModelCenter(tpl);
+          const bounds = getModelBounds(tpl);
+          const center = bounds
+            ? {
+                x: (bounds.min.x + bounds.max.x) * 0.5,
+                z: (bounds.min.z + bounds.max.z) * 0.5
+              }
+            : { x: 0, z: 0 };
           inner.position.x = -center.x * tpl.fit.scale;
           inner.position.z = -center.z * tpl.fit.scale;
+
+          // Add a centered child pivot. Its identity transform leaves the model
+          // standing exactly as before, but lets the preview spin around its
+          // visual centre rather than swinging around the floor contact point.
+          const centerY = bounds
+            ? (bounds.min.y + bounds.max.y) * 0.5 * tpl.fit.scale + (tpl.fit.yOffset || 0)
+            : Math.max(0.01, (tpl.height || 0.5) * 0.5);
+          const pivot = new result.group.constructor();
+          pivot.position.y = centerY;
+          inner.position.y -= centerY;
+          result.group.remove(inner);
+          pivot.add(inner);
+          result.group.add(pivot);
+          result.group.userData._previewPivot = pivot;
         }
         return result;
       };
@@ -613,7 +649,7 @@
             // Keep the preview object itself: WebXR can move this same instance
             // to the detected floor instead of leaving a duplicate behind.
             placement._landingPreview = true;
-            this._setStatus("Drag the model to rotate it. Drag the background to look around.");
+            this._setStatus("Drag the model with one finger to rotate it like a ball. Drag the background to look around.");
           }
           return placement;
         } finally {
@@ -1300,9 +1336,19 @@
       `;
       document.head.appendChild(arPerformanceStyle);
 
+      const previewRotationsForXR = new Map();
       const originalOnXREnd = studio._onXREnd.bind(studio);
       studio._onXREnd = function (...args) {
         const result = originalOnXREnd(...args);
+        // Restore the inspection angle only after the model has returned from AR.
+        for (const [placement, rotation] of previewRotationsForXR) {
+          if (this.placements.includes(placement)) {
+            const pivot = getPreviewPivot(placement);
+            if (pivot) pivot.quaternion.copy(rotation);
+          }
+        }
+        previewRotationsForXR.clear();
+
         // Return to a useful centered preview after the XR coordinate system ends.
         const localModel = this.placements.find((placement) => !placement.remote);
         if (localModel) {
@@ -1318,9 +1364,18 @@
         const enteringXr = !this.xrSession;
         const previewVisibility = enteringXr
           ? this.placements.filter((placement) => placement._landingPreview)
-              .map((placement) => ({ placement, visible: placement.group.visible }))
+              .map((placement) => ({
+                placement,
+                visible: placement.group.visible,
+                pivot: getPreviewPivot(placement),
+                rotation: getPreviewPivot(placement)?.quaternion.clone()
+              }))
           : [];
-        for (const item of previewVisibility) item.placement.group.visible = false;
+        for (const item of previewVisibility) {
+          if (item.rotation) previewRotationsForXR.set(item.placement, item.rotation);
+          if (item.pivot) item.pivot.quaternion.identity();
+          item.placement.group.visible = false;
+        }
 
         const xrApi = navigator.xr;
         const hadOwnRequestSession = Object.prototype.hasOwnProperty.call(xrApi, "requestSession");
@@ -1359,8 +1414,10 @@
           for (const item of previewVisibility) {
             if (this.placements.includes(item.placement) && item.placement._landingPreview) {
               item.placement.group.visible = item.visible;
+              if (item.rotation && item.pivot) item.pivot.quaternion.copy(item.rotation);
             }
           }
+          previewRotationsForXR.clear();
           syncLandingLayout();
           return;
         }
@@ -1370,6 +1427,7 @@
           for (const item of previewVisibility) {
             if (this.placements.includes(item.placement) && item.placement._landingPreview) {
               item.placement.group.visible = item.visible;
+              if (item.rotation && item.pivot) item.pivot.quaternion.copy(item.rotation);
             }
           }
           syncLandingLayout();
