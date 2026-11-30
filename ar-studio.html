@@ -203,8 +203,8 @@
           border: 1px solid rgba(34, 52, 79, 0.13) !important;
         }
         #studio .ars-root.is-landing.has-model .ars-landing-header {
-          transform: translate(-50%, calc(-50vh + env(safe-area-inset-top, 0px) + 18px));
-          transform: translate(-50%, calc(-50dvh + env(safe-area-inset-top, 0px) + 18px));
+          transform: translate(-50%, calc(-50vh + env(safe-area-inset-top, 0px) + 61px));
+          transform: translate(-50%, calc(-50dvh + env(safe-area-inset-top, 0px) + 61px));
         }
         #studio .ars-root.is-landing.has-model .ars-welcome-logo {
           width: 86px;
@@ -518,11 +518,19 @@
         // that very group for the first AR placement. This avoids a second copy.
         const preview = this.placements.find((placement) => placement._landingPreview);
         if (preview) {
-          preview._landingPreview = false;
+          // Keep the marker so the same placement is reused after later AR sessions.
           preview.group.visible = true;
           return preview.group;
         }
-        return originalArmedContent();
+
+        // The user may have picked a model while already inside WebXR. Mark
+        // that first AR-created placement as the preview for the next visit.
+        const group = originalArmedContent();
+        if (group) {
+          const placement = this.placements.find((item) => item.group === group);
+          if (placement) placement._landingPreview = true;
+        }
+        return group;
       };
 
       // Add direct manipulation for the one placed model in immersive AR:
@@ -1176,6 +1184,19 @@
         }
       `;
       document.head.appendChild(arPerformanceStyle);
+
+      const originalOnXREnd = studio._onXREnd.bind(studio);
+      studio._onXREnd = function (...args) {
+        const result = originalOnXREnd(...args);
+        // Return to a useful centered preview after the XR coordinate system ends.
+        const localModel = this.placements.find((placement) => !placement.remote);
+        if (localModel) {
+          localModel._landingPreview = true;
+          this._framePreview();
+        }
+        syncLandingLayout();
+        return result;
+      };
 
       const originalToggleXR = studio._toggleXR.bind(studio);
       studio._toggleXR = async function (...args) {
