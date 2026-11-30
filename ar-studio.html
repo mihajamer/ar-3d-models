@@ -372,19 +372,28 @@
 
       previewCanvas.addEventListener("pointerdown", (event) => {
         if (studio.xrSession || !studio._previewModel?.group?.visible) return;
-        if (previewPointer) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          previewPointer = null;
-          return;
-        }
-        if (!hitLandingPreview(event)) return;
+
+        // Own every landing-canvas pointer gesture. A press on empty space is
+        // deliberately ignored instead of reaching the library's camera/model
+        // controls, which could otherwise make the preview appear movable.
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (previewPointer) return;
+
+        if (!hitLandingPreview(event)) {
+          previewPointer = { pointerId: event.pointerId, blocked: true };
+          try { previewCanvas.setPointerCapture(event.pointerId); } catch {}
+          return;
+        }
+
         const rect = previewCanvas.getBoundingClientRect();
         const pivot = getPreviewPivot(studio._previewModel);
-        if (!pivot) return;
-        previewPointer = { pointerId: event.pointerId, pivot,
+        if (!pivot) {
+          previewPointer = { pointerId: event.pointerId, blocked: true };
+          try { previewCanvas.setPointerCapture(event.pointerId); } catch {}
+          return;
+        }
+        previewPointer = { pointerId: event.pointerId, pivot, blocked: false,
           lastPoint: getTrackballPoint(event.clientX, event.clientY, rect) };
         try { previewCanvas.setPointerCapture(event.pointerId); } catch {}
       }, true);
@@ -393,6 +402,8 @@
         if (!previewPointer || previewPointer.pointerId !== event.pointerId || studio.xrSession) return;
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (previewPointer.blocked) return;
+
         const rect = previewCanvas.getBoundingClientRect();
         const nextPoint = getTrackballPoint(event.clientX, event.clientY, rect);
         const Quaternion = studio._previewModel.group.quaternion.constructor;
