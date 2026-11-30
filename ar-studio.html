@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 9.1</div>
+  <div id="version-label">AR Studio · Version 9.2</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -815,7 +815,7 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
             <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg><span>Anchor</span>`;
+          </svg>`;
         Object.assign(anchorToggle.style, {
           position: "absolute",
           right: "14px",
@@ -824,14 +824,13 @@
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          gap: "7px",
-          minWidth: "112px",
-          padding: "10px 15px",
+          width: `${infoToggle.offsetWidth}px`,
+          height: `${infoToggle.offsetHeight}px`,
+          padding: "0",
           border: "1px solid rgba(255,255,255,0.35)",
           borderRadius: "22px",
           background: "rgba(12,16,25,0.88)",
           color: "#fff",
-          font: "600 14px Arial, sans-serif",
           pointerEvents: "auto",
           touchAction: "manipulation"
         });
@@ -884,7 +883,7 @@
         const freeSpinToggle = document.createElement("button");
         freeSpinToggle.type = "button";
         freeSpinToggle.dataset.xrUi = "true";
-        freeSpinToggle.textContent = "Free spin: Off";
+        freeSpinToggle.textContent = "Freespin";
         freeSpinToggle.setAttribute("aria-pressed", "false");
         Object.assign(freeSpinToggle.style, {
           position: "absolute",
@@ -895,10 +894,9 @@
           padding: "9px 11px",
           border: "1px solid rgba(255,255,255,0.35)",
           borderRadius: "18px",
-          background: "rgba(12,16,25,0.88)",
-          color: "#fff",
-          font: "600 12px Arial, sans-serif",
-          pointerEvents: "auto",
+          background: "rgba(75,85,99,0.88)",
+          color: "rgba(255,255,255,0.62)",
+          font: "600 12px Arial, sans-serif",          pointerEvents: "auto",
           touchAction: "manipulation"
         });
         let freeSpinEnabled = false;
@@ -907,11 +905,26 @@
           event.stopPropagation();
           freeSpinEnabled = !freeSpinEnabled;
           freeSpinToggle.setAttribute("aria-pressed", String(freeSpinEnabled));
-          freeSpinToggle.textContent = freeSpinEnabled ? "Free spin: On" : "Free spin: Off";
+          freeSpinToggle.textContent = "Freespin";
           freeSpinToggle.style.background = freeSpinEnabled
-            ? "rgba(37,99,235,0.94)" : "rgba(12,16,25,0.88)";
+            ? "rgba(37,99,235,0.94)" : "rgba(75,85,99,0.88)";
+          freeSpinToggle.style.color = freeSpinEnabled
+            ? "#fff" : "rgba(255,255,255,0.62)";
           rotationPointer = null;
           rotationBall.style.cursor = "grab";
+
+          // Returning to constrained mode strips any roll accumulated during
+          // free spin, leaving only yaw and pitch.
+          if (!freeSpinEnabled) {
+            const model = getModel();
+            const pivot = ensureRotationPivot(model);
+            if (pivot) {
+              const Euler = pivot.rotation.constructor;
+              const orientation = new Euler().setFromQuaternion(pivot.quaternion, "YXZ");
+              orientation.z = 0;
+              pivot.quaternion.setFromEuler(orientation);
+            }
+          }
         });
         root.appendChild(freeSpinToggle);
 
@@ -1368,12 +1381,20 @@
           const pivot = ensureRotationPivot(model);
           if (!model || !pivot) return;
           const rect = rotationBall.getBoundingClientRect();
+          const Euler = pivot.rotation.constructor;
+          const startOrientation = new Euler().setFromQuaternion(pivot.quaternion, "YXZ");
+          if (!freeSpinEnabled) {
+            startOrientation.z = 0;
+            pivot.quaternion.setFromEuler(startOrientation);
+          }
           rotationPointer = {
             pointerId: event.pointerId,
             model,
             pivot,
-            lastX: event.clientX,
-            lastY: event.clientY,
+            startX: event.clientX,
+            startY: event.clientY,
+            startYaw: startOrientation.y,
+            startPitch: startOrientation.x,
             lastPoint: trackballPoint(event.clientX, event.clientY, rect)
           };
           rotationBall.style.cursor = "grabbing";
@@ -1400,20 +1421,21 @@
             deltaWorld = new Quaternion().identity().slerp(fullDelta, 0.42);
             rotationPointer.lastPoint.copy(nextPoint);
           } else {
-            const dx = (event.clientX - rotationPointer.lastX) / Math.max(1, rect.width);
-            const dy = (rotationPointer.lastY - event.clientY) / Math.max(1, rect.height);
-            const yaw = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -dx * Math.PI * 1.25);
-            const cameraRight = new Vector3(1, 0, 0).applyQuaternion(cameraQ).normalize();
-            const pitch = new Quaternion().setFromAxisAngle(cameraRight, dy * Math.PI * 1.25);
-            const fullDelta = yaw.multiply(pitch);
-            // Slower response in constrained mode as well.
-            deltaWorld = new Quaternion().identity().slerp(fullDelta, 0.42);
+            const dx = (event.clientX - rotationPointer.startX) / Math.max(1, rect.width);
+            const dy = (rotationPointer.startY - event.clientY) / Math.max(1, rect.height);
+            const Euler = rotationPointer.pivot.rotation.constructor;
+            const constrained = new Euler(
+              Math.max(-1.52, Math.min(1.52, rotationPointer.startPitch + dy * Math.PI * 0.55)),
+              rotationPointer.startYaw - dx * Math.PI * 0.55,
+              0,
+              "YXZ"
+            );
+            rotationPointer.pivot.quaternion.setFromEuler(constrained);
+            return;
           }
 
           const deltaLocal = parentQ.clone().invert().multiply(deltaWorld).multiply(parentQ);
           rotationPointer.pivot.quaternion.premultiply(deltaLocal);
-          rotationPointer.lastX = event.clientX;
-          rotationPointer.lastY = event.clientY;
         });
         const endRotationPointer = (event) => {
           if (!rotationPointer || (event && rotationPointer.pointerId !== event.pointerId)) return;
@@ -1439,7 +1461,7 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
             <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg><span>Anchored</span>`;
+              </svg>`;
             heightWheel.style.opacity = "0.42";
             heightWheel.style.pointerEvents = "none";
             const placement = getXrPlacement();
@@ -1456,7 +1478,7 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
             <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg><span>Anchor</span>`;
+              </svg>`;
             heightWheel.style.opacity = "1";
             heightWheel.style.pointerEvents = "auto";
             studio._setStatus("Position unlocked. Drag to move it or use the height wheel.");
