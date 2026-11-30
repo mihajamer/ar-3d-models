@@ -813,7 +813,8 @@
         anchorToggle.setAttribute("aria-pressed", "false");
         anchorToggle.innerHTML = `
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M12 3v12m-5-7 5 5 5-5M5 14a7 7 0 0 0 14 0M12 17v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg><span>Anchor</span>`;
         Object.assign(anchorToggle.style, {
           position: "absolute",
@@ -1380,7 +1381,8 @@
             anchorToggle.style.background = "rgba(37,99,235,0.94)";
             anchorToggle.innerHTML = `
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M12 3v12m-5-7 5 5 5-5M5 14a7 7 0 0 0 14 0M12 17v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
               </svg><span>Anchored</span>`;
             heightWheel.style.opacity = "0.42";
             heightWheel.style.pointerEvents = "none";
@@ -1396,7 +1398,8 @@
             anchorToggle.style.background = "rgba(12,16,25,0.88)";
             anchorToggle.innerHTML = `
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M12 3v12m-5-7 5 5 5-5M5 14a7 7 0 0 0 14 0M12 17v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
               </svg><span>Anchor</span>`;
             heightWheel.style.opacity = "1";
             heightWheel.style.pointerEvents = "auto";
@@ -1525,7 +1528,15 @@
         }
 
         function onEnd(e) {
-          if (!gesture) return;
+          if (!gesture) {
+            // The one-finger touch is intentionally swallowed while anchored.
+            // Still clear the session's UI-touch guard when that touch ends.
+            if (!e.touches || e.touches.length === 0) {
+              xr._uiTouchActive = false;
+              xr._pinch.active = false;
+            }
+            return;
+          }
           stopEvent(e);
 
           if (e.touches && (e.touches.length === 1 || e.touches.length === 2)) {
