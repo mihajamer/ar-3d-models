@@ -687,7 +687,7 @@
 
             // Add direct manipulation for the one placed model in immersive AR:
       // one finger drags it across the horizontal floor plane; two fingers
-      // scale and rotate it. HUD controls retain their normal behaviour.
+      // scale it. The on-screen trackball handles rotation.
       function installArGestures(xr) {
         const root = xr._domOverlayRoot;
         if (!root || xr._arGestureHandlersInstalled) return;
@@ -1003,7 +1003,7 @@
         const heightToggle = document.createElement("button");
         heightToggle.type = "button";
         heightToggle.textContent = "›";
-        heightToggle.setAttribute("aria-label", "Open height slider");
+        heightToggle.setAttribute("aria-label", "Open height wheel");
         Object.assign(heightToggle.style, {
           width: "34px",
           height: "58px",
@@ -1028,7 +1028,7 @@
             ? "translate(0, -50%)"
             : "translate(calc(-100% + 34px), -50%)";
           heightToggle.textContent = heightOpen ? "‹" : "›";
-          heightToggle.setAttribute("aria-label", heightOpen ? "Close height slider" : "Open height slider");
+          heightToggle.setAttribute("aria-label", heightOpen ? "Close height wheel" : "Open height wheel");
         });
 
         function setModelHeightFromWheel(save = false) {
@@ -1445,7 +1445,8 @@
 
         function beginGesture(touches) {
           const model = getModel();
-          if (!model || (touches.length !== 1 && touches.length !== 2)) {
+          if (!model || (touches.length !== 1 && touches.length !== 2) ||
+              (anchorLocked && touches.length === 1)) {
             gesture = null;
             return;
           }
