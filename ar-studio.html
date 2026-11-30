@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 9.2</div>
+  <div id="version-label">AR Studio · Version 9.3</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -900,6 +900,13 @@
           touchAction: "manipulation"
         });
         let freeSpinEnabled = false;
+        function setConstrainedRotation(pivot, yaw, pitch) {
+          const Quaternion = pivot.quaternion.constructor;
+          const Vector3 = pivot.position.constructor;
+          const yawRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+          const pitchRotation = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), pitch);
+          pivot.quaternion.copy(yawRotation.multiply(pitchRotation));
+        }
         freeSpinToggle.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -921,8 +928,7 @@
             if (pivot) {
               const Euler = pivot.rotation.constructor;
               const orientation = new Euler().setFromQuaternion(pivot.quaternion, "YXZ");
-              orientation.z = 0;
-              pivot.quaternion.setFromEuler(orientation);
+              setConstrainedRotation(pivot, orientation.y, orientation.x);
             }
           }
         });
@@ -1384,8 +1390,7 @@
           const Euler = pivot.rotation.constructor;
           const startOrientation = new Euler().setFromQuaternion(pivot.quaternion, "YXZ");
           if (!freeSpinEnabled) {
-            startOrientation.z = 0;
-            pivot.quaternion.setFromEuler(startOrientation);
+            setConstrainedRotation(pivot, startOrientation.y, startOrientation.x);
           }
           rotationPointer = {
             pointerId: event.pointerId,
@@ -1423,14 +1428,13 @@
           } else {
             const dx = (event.clientX - rotationPointer.startX) / Math.max(1, rect.width);
             const dy = (rotationPointer.startY - event.clientY) / Math.max(1, rect.height);
-            const Euler = rotationPointer.pivot.rotation.constructor;
-            const constrained = new Euler(
-              Math.max(-1.52, Math.min(1.52, rotationPointer.startPitch + dy * Math.PI * 0.55)),
-              rotationPointer.startYaw - dx * Math.PI * 0.55,
-              0,
-              "YXZ"
-            );
-            rotationPointer.pivot.quaternion.setFromEuler(constrained);
+            const yaw = rotationPointer.startYaw + dx * Math.PI * 0.55;
+            const pitch = Math.max(-1.52, Math.min(1.52,
+              rotationPointer.startPitch - dy * Math.PI * 0.55));
+            // Compose only two independent rotations: yaw around the vertical
+            // axis, then pitch around the horizontal axis. No roll or diagonal
+            // trackball component is possible while Freespin is disabled.
+            setConstrainedRotation(rotationPointer.pivot, yaw, pitch);
             return;
           }
 
