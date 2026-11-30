@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 8</div>
+  <div id="version-label">AR Studio · Version 9</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -123,8 +123,8 @@
           --ars-line: rgba(0, 0, 0, 0.14);
           --ars-panel: rgba(255, 255, 255, 0.96);
         }
-        #studio .ars-root.is-welcome .ars-top,
-        #studio .ars-root.is-welcome .ars-dock {
+        #studio .ars-root.is-welcome:not(.is-xr) .ars-top,
+        #studio .ars-root.is-welcome:not(.is-xr) .ars-dock {
           display: none !important;
         }
         #studio .ars-root.is-welcome .ars-empty {
@@ -145,10 +145,14 @@
         }
         #studio .ars-welcome-logo {
           display: block;
-          width: min(72vw, 320px);
-          max-height: 34vh;
+          width: min(72vw, 320px, 34vh);
+          height: min(72vw, 320px, 34vh);
+          padding: 22px;
+          border-radius: 50%;
+          background: #fff;
           object-fit: contain;
           margin: 0 0 34px;
+          box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
         }
         #studio .ars-welcome-actions {
           display: flex;
@@ -195,7 +199,11 @@
       // a model is present. Moving the original node preserves its click logic
       // and the library's dynamic supported/unsupported visibility state.
       function syncWelcomeLayout() {
-        const isWelcome = !studio.ui.empty.hidden;
+        // The empty state is hidden by the library during immersive AR, but
+        // its hidden attribute is not changed. Treat XR as an active app view
+        // so the normal top bar and dock remain visible in the DOM overlay.
+        const isXr = studio.ui.root.classList.contains("is-xr");
+        const isWelcome = !studio.ui.empty.hidden && !isXr;
         studio.ui.root.classList.toggle("is-welcome", isWelcome);
         const destination = isWelcome ? welcomeActions : studio.ui.top;
         if (studio.ui.xrBtn.parentElement !== destination) {
@@ -204,6 +212,7 @@
       }
       const welcomeObserver = new MutationObserver(syncWelcomeLayout);
       welcomeObserver.observe(studio.ui.empty, { attributes: true, attributeFilter: ["hidden"] });
+      welcomeObserver.observe(studio.ui.root, { attributes: true, attributeFilter: ["class"] });
       syncWelcomeLayout();
 
       // A clean white preview surface: the decorative floor grid and dark fog
