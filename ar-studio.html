@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 7.4</div>
+  <div id="version-label">AR Studio · Version 8</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -107,6 +107,109 @@
       } finally {
         canvasPrototype.getContext = originalGetContext;
       }
+
+      // Version 8 welcome screen: replace the generic empty-state card with
+      // the LES logo and two centred actions. Keep the existing wired buttons,
+      // so their original AR and model-browser behaviour is unchanged.
+      const welcomeStyle = document.createElement("style");
+      welcomeStyle.textContent = `
+        #studio .ars-root {
+          background: #fff;
+          color: #202124;
+          color-scheme: light;
+          --ars-ink: #202124;
+          --ars-ink-dim: #5f6368;
+          --ars-ink-faint: #777b80;
+          --ars-line: rgba(0, 0, 0, 0.14);
+          --ars-panel: rgba(255, 255, 255, 0.96);
+        }
+        #studio .ars-root.is-welcome .ars-top,
+        #studio .ars-root.is-welcome .ars-dock {
+          display: none !important;
+        }
+        #studio .ars-root.is-welcome .ars-empty {
+          padding: 20px;
+          background: #fff;
+        }
+        #studio .ars-root.is-welcome .ars-empty-card {
+          width: 100%;
+          height: 100%;
+          max-width: none;
+          justify-content: center;
+          gap: 0;
+          padding: 24px 20px;
+          border: 0;
+          border-radius: 0;
+          background: #fff;
+          backdrop-filter: none;
+        }
+        #studio .ars-welcome-logo {
+          display: block;
+          width: min(72vw, 320px);
+          max-height: 34vh;
+          object-fit: contain;
+          margin: 0 0 34px;
+        }
+        #studio .ars-welcome-actions {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 14px;
+          width: min(270px, 78vw);
+        }
+        #studio .ars-welcome-actions .ars-btn {
+          width: 100%;
+          min-height: 50px;
+          justify-content: center;
+          border-radius: 12px;
+          font-size: 16px;
+        }
+        #studio .ars-root:not(.is-welcome) {
+          background: #fff;
+        }
+        #studio .ars-root:not(.is-welcome) .ars-dock {
+          background: linear-gradient(to top, rgba(255,255,255,.96), rgba(255,255,255,0));
+        }
+      `;
+      document.head.appendChild(welcomeStyle);
+
+      const emptyCard = studio.ui.empty.querySelector(".ars-empty-card");
+      const welcomeLogo = document.createElement("img");
+      welcomeLogo.className = "ars-welcome-logo";
+      welcomeLogo.src = "LES_znak.png";
+      welcomeLogo.alt = "LES logo";
+      const welcomeActions = document.createElement("div");
+      welcomeActions.className = "ars-welcome-actions";
+
+      // The separate camera-preview controls are not used in this project.
+      studio.ui.cameraBtn.hidden = true;
+      studio.ui.emptyCamera.hidden = true;
+
+      studio.ui.emptyAdd.className = "ars-btn ars-btn-primary";
+      studio.ui.emptyAdd.textContent = "Add";
+      studio.ui.xrBtn.className = "ars-btn ars-btn-primary ars-welcome-ar";
+      welcomeActions.append(studio.ui.emptyAdd, studio.ui.xrBtn);
+      emptyCard.replaceChildren(welcomeLogo, welcomeActions);
+
+      // AR is centred on the welcome screen, then returns to the top bar once
+      // a model is present. Moving the original node preserves its click logic
+      // and the library's dynamic supported/unsupported visibility state.
+      function syncWelcomeLayout() {
+        const isWelcome = !studio.ui.empty.hidden;
+        studio.ui.root.classList.toggle("is-welcome", isWelcome);
+        const destination = isWelcome ? welcomeActions : studio.ui.top;
+        if (studio.ui.xrBtn.parentElement !== destination) {
+          destination.appendChild(studio.ui.xrBtn);
+        }
+      }
+      const welcomeObserver = new MutationObserver(syncWelcomeLayout);
+      welcomeObserver.observe(studio.ui.empty, { attributes: true, attributeFilter: ["hidden"] });
+      syncWelcomeLayout();
+
+      // A clean white preview surface: the decorative floor grid and dark fog
+      // are not needed for this single-model presentation.
+      studio.grid.visible = false;
+      studio.scene.fog = null;
 
       const actualContextAttributes = studio.renderer.getContext().getContextAttributes?.();
       console.info("AR Studio WebGL context attributes:", actualContextAttributes);
