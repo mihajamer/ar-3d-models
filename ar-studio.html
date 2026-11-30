@@ -53,7 +53,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 8.4</div>
+  <div id="version-label">AR Studio · Version 8.5</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -296,7 +296,7 @@
 
       function syncLandingLayout() {
         const isXr = studio.ui.root.classList.contains("is-xr");
-        const hasModel = studio.placements.length > 0;
+        const hasModel = !!studio._previewModel || studio.placements.length > 0;
         studio.ui.root.classList.toggle("is-landing", !isXr);
         studio.ui.root.classList.toggle("has-model", hasModel);
         landing.hidden = isXr;
@@ -316,127 +316,103 @@
         }
       }
 
+      studio.ui.clearBtn.addEventListener("click", (event) => {
+        if (studio.xrSession) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const preview = studio._previewModel;
+        if (!preview) return;
+        studio.scene.remove(preview.group);
+        preview.idle?.detach?.();
+        if (preview.shadow) {
+          studio.scene.remove(preview.shadow);
+          preview.shadow.geometry?.dispose();
+          preview.shadow.material?.dispose();
+        }
+        studio._previewModel = null;
+        studio._armed = null;
+        studio._select(null);
+        studio._updateCount();
+        studio._saveScene();
+        syncLandingLayout();
+        setArAddControls(null, false);
+        studio._setStatus("Preview removed.");
+      }, true);
+
       const landingObserver = new MutationObserver(syncLandingLayout);
       landingObserver.observe(studio.ui.root, { attributes: true, attributeFilter: ["class"] });
       syncLandingLayout();
 
-      // One-finger virtual trackball rotation for the normal preview.
-      // Dragging the background continues to use the library's camera orbit.
-      function getPreviewPivot(placement) {
-        return placement?.group?.userData?._previewPivot || placement?.group;
+      // Independent one-finger trackball rotation for the landing preview only.
+      function getPreviewPivot(preview) {
+        return preview?.group?.userData?._previewPivot || preview?.group;
       }
-
-      function getTrackballPoint(studioInstance, clientX, clientY) {
-        const viewport = studioInstance._viewportSize();
-        const Vector3 = studioInstance.camera.position.constructor;
-        const radius = Math.max(1, Math.min(viewport.width, viewport.height) * 0.5);
-        const x = (clientX - (viewport.left + viewport.width * 0.5)) / radius;
-        const y = ((viewport.top + viewport.height * 0.5) - clientY) / radius;
-        const distanceSq = x * x + y * y;
-        const z = distanceSq < 0.5
-          ? Math.sqrt(1 - distanceSq)
-          : 0.5 / Math.sqrt(distanceSq);
+      function getTrackballPoint(clientX, clientY, rect) {
+        const Vector3 = studio.camera.position.constructor;
+        const radius = Math.max(1, Math.min(rect.width, rect.height) * 0.5);
+        const x = (clientX - (rect.left + rect.width * 0.5)) / radius;
+        const y = ((rect.top + rect.height * 0.5) - clientY) / radius;
+        const d2 = x * x + y * y;
+        const z = d2 < 0.5 ? Math.sqrt(1 - d2) : 0.5 / Math.sqrt(d2);
         return new Vector3(x, y, z).normalize();
       }
 
-      const originalPreviewPointerDown = studio._onPointerDown.bind(studio);
-      const originalPreviewPointerMove = studio._onPointerMove.bind(studio);
+      const previewCanvas = studio.ui.canvas;
+      let previewPointer = null;
+      function hitLandingPreview(event) {
+        const preview = studio._previewModel;
+        if (!preview?.group?.visible || studio.xrSession) return false;
+        const rect = previewCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return false;
+        studio._ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1,
+          -((event.clientY - rect.top) / rect.height) * 2 + 1);
+        studio._raycaster.setFromCamera(studio._ndc, studio.camera);
+        return studio._raycaster.intersectObject(preview.group, true).length > 0;
+      }
 
-      studio._onPointerDown = function (event) {
-        originalPreviewPointerDown(event);
-        const down = this._pointer;
-        if (!this.xrSession && down?.placement) {
-          down.trackballLast = getTrackballPoint(this, event.clientX, event.clientY);
-          down.lastX = event.clientX;
-          down.lastY = event.clientY;
-        }
-      };
-
-      studio._onPointerMove = function (event) {
-        const down = this._pointer;
-        if (!down?.trackballLast || this.xrSession) {
-          originalPreviewPointerMove(event);
-          return;
-        }
-
-        const dx = event.clientX - down.x;
-        const dy = event.clientY - down.y;
-        if (Math.hypot(dx, dy) > 6) down.moved = true;
-        if (!down.moved) return;
-
-        const placement = down.placement;
-        const pivot = getPreviewPivot(placement);
-        if (!pivot) return;
-
-        const nextPoint = getTrackballPoint(this, event.clientX, event.clientY);
-        const Quaternion = placement.group.quaternion.constructor;
-        const deltaCamera = new Quaternion().setFromUnitVectors(down.trackballLast, nextPoint);
-
-        // Convert the trackball's camera-space rotation into world space, then
-        // into the model root's local coordinates before rotating the pivot.
-        const cameraRotation = this.camera.quaternion.clone();
-        const deltaWorld = cameraRotation.clone()
-          .multiply(deltaCamera)
-          .multiply(cameraRotation.clone().invert());
-        const parentRotation = placement.group.quaternion.clone();
-        const deltaLocal = parentRotation.clone()
-          .invert()
-          .multiply(deltaWorld)
-          .multiply(parentRotation);
-
-        pivot.quaternion.premultiply(deltaLocal);
-        down.trackballLast.copy(nextPoint);
-        down.lastX = event.clientX;
-        down.lastY = event.clientY;
-        if (this.selected === placement) this._positionSelRing();
-      };
-
-      // Disable the old two-finger pinch/twist preview path. A single finger
-      // now performs the full trackball rotation; WebXR keeps its own gestures.
-      const originalPreviewTouchStart = studio._onTouchStart.bind(studio);
-      const originalPreviewTouchMove = studio._onTouchMove.bind(studio);
-      const originalPreviewTouchEnd = studio._onTouchEnd.bind(studio);
-
-      studio._onTouchStart = function (event) {
-        if (this.xrSession) {
-          originalPreviewTouchStart(event);
-          return;
-        }
-        if (event.touches.length > 1) {
-          this._pointer = null;
-          this._pinch.active = false;
-          this._twist = null;
-        }
-      };
-      studio._onTouchMove = function (event) {
-        if (this.xrSession) {
-          originalPreviewTouchMove(event);
-          return;
-        }
-        // No preview scaling or multi-touch movement.
-        if (event.touches.length > 1) return;
-      };
-      studio._onTouchEnd = function () {
-        if (this.xrSession) {
-          originalPreviewTouchEnd();
-          return;
-        }
-        this._pinch.active = false;
-        this._twist = null;
-      };
-
-      // Arrow-key nudging would move the model, so retain keyboard rotation and
-      // removal while disabling only the position-changing shortcuts.
-      const originalPreviewKeyDown = studio._onKeyDown;
-      document.removeEventListener("keydown", originalPreviewKeyDown);
-      studio._onKeyDown = function (event) {
-        if (!this.xrSession && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+      previewCanvas.addEventListener("pointerdown", (event) => {
+        if (studio.xrSession || !studio._previewModel?.group?.visible) return;
+        if (previewPointer) {
           event.preventDefault();
+          event.stopImmediatePropagation();
+          previewPointer = null;
           return;
         }
-        originalPreviewKeyDown(event);
-      }.bind(studio);
-      document.addEventListener("keydown", studio._onKeyDown);
+        if (!hitLandingPreview(event)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const rect = previewCanvas.getBoundingClientRect();
+        const pivot = getPreviewPivot(studio._previewModel);
+        if (!pivot) return;
+        previewPointer = { pointerId: event.pointerId, pivot,
+          lastPoint: getTrackballPoint(event.clientX, event.clientY, rect) };
+        try { previewCanvas.setPointerCapture(event.pointerId); } catch {}
+      }, true);
+
+      previewCanvas.addEventListener("pointermove", (event) => {
+        if (!previewPointer || previewPointer.pointerId !== event.pointerId || studio.xrSession) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const rect = previewCanvas.getBoundingClientRect();
+        const nextPoint = getTrackballPoint(event.clientX, event.clientY, rect);
+        const Quaternion = studio._previewModel.group.quaternion.constructor;
+        const deltaCamera = new Quaternion().setFromUnitVectors(previewPointer.lastPoint, nextPoint);
+        const cameraQ = studio.camera.getWorldQuaternion(new Quaternion());
+        const deltaWorld = cameraQ.clone().multiply(deltaCamera).multiply(cameraQ.clone().invert());
+        const parentQ = studio._previewModel.group.quaternion.clone();
+        const deltaLocal = parentQ.clone().invert().multiply(deltaWorld).multiply(parentQ);
+        previewPointer.pivot.quaternion.premultiply(deltaLocal);
+        previewPointer.lastPoint.copy(nextPoint);
+      }, true);
+
+      const endPreviewPointer = (event) => {
+        if (!previewPointer || (event && previewPointer.pointerId !== event.pointerId)) return;
+        if (event) { event.preventDefault(); event.stopImmediatePropagation(); }
+        previewPointer = null;
+      };
+      previewCanvas.addEventListener("pointerup", endPreviewPointer, true);
+      previewCanvas.addEventListener("pointercancel", endPreviewPointer, true);
+      previewCanvas.style.touchAction = "none";
 
       // A clean white preview surface: the decorative floor grid and dark fog
       // are not needed for this single-model presentation.
@@ -517,32 +493,16 @@
         if (inner) {
           const bounds = getModelBounds(tpl);
           const center = bounds
-            ? {
-                x: (bounds.min.x + bounds.max.x) * 0.5,
-                z: (bounds.min.z + bounds.max.z) * 0.5
-              }
+            ? { x: (bounds.min.x + bounds.max.x) * 0.5, z: (bounds.min.z + bounds.max.z) * 0.5 }
             : { x: 0, z: 0 };
+          // Keep the upstream child hierarchy intact for AR info markers.
           inner.position.x = -center.x * tpl.fit.scale;
           inner.position.z = -center.z * tpl.fit.scale;
-
-          // Add a centered child pivot. Its identity transform leaves the model
-          // standing exactly as before, but lets the preview spin around its
-          // visual centre rather than swinging around the floor contact point.
-          const centerY = bounds
-            ? (bounds.min.y + bounds.max.y) * 0.5 * tpl.fit.scale + (tpl.fit.yOffset || 0)
-            : Math.max(0.01, (tpl.height || 0.5) * 0.5);
-          const pivot = new result.group.constructor();
-          pivot.position.y = centerY;
-          inner.position.y -= centerY;
-          result.group.remove(inner);
-          pivot.add(inner);
-          result.group.add(pivot);
-          result.group.userData._previewPivot = pivot;
         }
         return result;
       };
 
-      const originalAddModel = studio._addModel.bind(studio);
+            const originalAddModel = studio._addModel.bind(studio);
       let pendingPlacements = 0;
 
       function setArAddControls(xr, hasFloor = !!xr?._hasHit) {
@@ -593,43 +553,24 @@
 
         if (useWebXRFlow && !options.remote && url) {
           const xr = this.xrSession;
-
-          if (xr && !xr._hasHit) {
-            this._setStatus("Point at a floor until the placement circle appears. You can add a model once it is visible.", {
-              warn: true, sticky: true
-            });
+          if (!xr?._hasHit) {
+            this._setStatus("Point at a floor until the placement circle appears. You can add a model once it is visible.", { warn: true, sticky: true });
             return null;
           }
-          if (this.placements.length + pendingPlacements >= this._maxPlacements ||
-              (xr?.placedCount || 0) >= 1) {
+          if ((xr.placedCount || 0) >= 1 || pendingPlacements > 0 || this._armed?.src) {
             this._setStatus("Only one model is allowed. Remove it before adding another.", { warn: true });
             return null;
           }
-          if (xr && this._armed?.src) {
-            this._setStatus("A model is already ready. Tap the placement circle to place it.", { sticky: true });
-            return null;
-          }
-
           pendingPlacements += 1;
-          setArAddControls(xr, !!xr?._hasHit);
+          setArAddControls(xr, !!xr._hasHit);
           try {
             await this._loadTemplate(url);
-
-            // The floor must still be detected when loading finishes. Otherwise
-            // leave the model unarmed so the user cannot add something that
-            // currently has nowhere valid to be placed.
             if (this.xrSession && !this.xrSession._hasHit) {
-              this._setStatus("The floor was lost while loading. Wait for the placement circle, then add the model again.", {
-                warn: true, sticky: true
-              });
+              this._setStatus("The floor was lost while loading. Wait for the placement circle, then add the model again.", { warn: true, sticky: true });
               return null;
             }
-
             this._armed = { src: url, title: String(model?.title || "") };
-            this._setStatus(this.xrSession
-              ? "Model ready. Tap the visible placement circle to place it."
-              : "Model ready. Enter AR, wait for the placement circle, then tap it once.");
-            setArAddControls(this.xrSession, !!this.xrSession?._hasHit);
+            this._setStatus("Model ready. Tap the visible placement circle to place it.");
             return null;
           } catch (error) {
             console.error("Could not prepare model for AR:", error);
@@ -641,50 +582,94 @@
           }
         }
 
+        if (options.remote || !url) return originalAddModel(model, options);
+        if (pendingPlacements > 0) return null;
         pendingPlacements += 1;
         setArAddControls(null, false);
         try {
-          const placement = await originalAddModel(model, options);
-          if (placement) {
-            // Keep the preview object itself: WebXR can move this same instance
-            // to the detected floor instead of leaving a duplicate behind.
-            placement._landingPreview = true;
-            this._setStatus("Drag the model with one finger to rotate it like a ball. Drag the background to look around.");
+          if (this._previewModel) {
+            const previous = this._previewModel;
+            this.scene.remove(previous.group);
+            previous.idle?.detach?.();
+            if (previous.shadow) {
+              this.scene.remove(previous.shadow);
+              previous.shadow.geometry?.dispose();
+              previous.shadow.material?.dispose();
+            }
+            this._previewModel = null;
           }
+
+          const network = this.net;
+          this.net = null;
+          let placement;
+          try {
+            placement = await originalAddModel(model, { ...options, persist: false });
+          } finally {
+            this.net = network;
+          }
+          if (!placement) return null;
+
+          const placementIndex = this.placements.indexOf(placement);
+          if (placementIndex >= 0) this.placements.splice(placementIndex, 1);
+          if (placement.shadow) {
+            this.scene.remove(placement.shadow);
+            placement.shadow.geometry?.dispose();
+            placement.shadow.material?.dispose();
+            placement.shadow = null;
+          }
+          placement.spawnT = 1;
+          placement.group.scale.setScalar(placement.group.userData._targetScale ?? 1);
+          placement._landingPreview = true;
+          placement._arSessionPlacement = false;
+
+          const tpl = await this._loadTemplate(url);
+          const inner = placement.group.children?.[0];
+          if (inner) {
+            const bounds = getModelBounds(tpl);
+            const centerY = bounds
+              ? (bounds.min.y + bounds.max.y) * 0.5 * tpl.fit.scale + (tpl.fit.yOffset || 0)
+              : Math.max(0.01, (tpl.height || 0.5) * 0.5);
+            const pivot = new placement.group.constructor();
+            pivot.position.y = centerY;
+            inner.position.y -= centerY;
+            placement.group.remove(inner);
+            pivot.add(inner);
+            placement.group.add(pivot);
+            placement.group.userData._previewPivot = pivot;
+          }
+
+          this._previewModel = placement;
+          this._select(null);
+          this._updateCount();
+          this._saveScene();
+          this._setStatus("Drag the model with one finger to rotate it. It cannot be moved or resized.");
+          syncLandingLayout();
           return placement;
+        } catch (error) {
+          console.error("Could not create landing preview:", error);
+          this._setStatus("Could not load this model. Check the connection and try again.", { warn: true });
+          return null;
         } finally {
           pendingPlacements -= 1;
           setArAddControls(this.xrSession, !!this.xrSession?._hasHit);
         }
       };
 
-      const originalArmedContent = studio._armedContent.bind(studio);
+            const originalArmedContent = studio._armedContent.bind(studio);
       studio._armedContent = function () {
         if ((this.xrSession?.placedCount || 0) >= 1) {
           this._setStatus("Only one model is allowed in AR.", { warn: true });
           return null;
         }
-
-        // If a model is already being inspected on the landing screen, reuse
-        // that very group for the first AR placement. This avoids a second copy.
-        const preview = this.placements.find((placement) => placement._landingPreview);
-        if (preview) {
-          // Keep the marker so the same placement is reused after later AR sessions.
-          preview.group.visible = true;
-          return preview.group;
-        }
-
-        // The user may have picked a model while already inside WebXR. Mark
-        // that first AR-created placement as the preview for the next visit.
         const group = originalArmedContent();
         if (group) {
           const placement = this.placements.find((item) => item.group === group);
-          if (placement) placement._landingPreview = true;
+          if (placement) placement._arSessionPlacement = true;
         }
         return group;
       };
 
-      // Add direct manipulation for the one placed model in immersive AR:
+            // Add direct manipulation for the one placed model in immersive AR:
       // one finger drags it across the horizontal floor plane; two fingers
       // scale and rotate it. HUD controls retain their normal behaviour.
       function installArGestures(xr) {
@@ -1336,46 +1321,27 @@
       `;
       document.head.appendChild(arPerformanceStyle);
 
-      const previewRotationsForXR = new Map();
       const originalOnXREnd = studio._onXREnd.bind(studio);
       studio._onXREnd = function (...args) {
         const result = originalOnXREnd(...args);
-        // Restore the inspection angle only after the model has returned from AR.
-        for (const [placement, rotation] of previewRotationsForXR) {
-          if (this.placements.includes(placement)) {
-            const pivot = getPreviewPivot(placement);
-            if (pivot) pivot.quaternion.copy(rotation);
+        for (const placement of [...this.placements]) {
+          if (placement._arSessionPlacement) {
+            this._removePlacement(placement, { persist: false, broadcast: false });
           }
         }
-        previewRotationsForXR.clear();
-
-        // Return to a useful centered preview after the XR coordinate system ends.
-        const localModel = this.placements.find((placement) => !placement.remote);
-        if (localModel) {
-          localModel._landingPreview = true;
-          this._framePreview();
-        }
+        this._select(null);
+        this._saveScene();
+        if (this._previewModel) this._previewModel.group.visible = true;
         syncLandingLayout();
         return result;
       };
 
-      const originalToggleXR = studio._toggleXR.bind(studio);
+            const originalToggleXR = studio._toggleXR.bind(studio);
       studio._toggleXR = async function (...args) {
         const enteringXr = !this.xrSession;
-        const previewVisibility = enteringXr
-          ? this.placements.filter((placement) => placement._landingPreview)
-              .map((placement) => ({
-                placement,
-                visible: placement.group.visible,
-                pivot: getPreviewPivot(placement),
-                rotation: getPreviewPivot(placement)?.quaternion.clone()
-              }))
-          : [];
-        for (const item of previewVisibility) {
-          if (item.rotation) previewRotationsForXR.set(item.placement, item.rotation);
-          if (item.pivot) item.pivot.quaternion.identity();
-          item.placement.group.visible = false;
-        }
+        const preview = this._previewModel;
+        const wasVisible = !!preview?.group?.visible;
+        if (enteringXr && preview) preview.group.visible = false;
 
         const xrApi = navigator.xr;
         const hadOwnRequestSession = Object.prototype.hasOwnProperty.call(xrApi, "requestSession");
@@ -1411,25 +1377,12 @@
 
         const xr = this.xrSession;
         if (!xr) {
-          for (const item of previewVisibility) {
-            if (this.placements.includes(item.placement) && item.placement._landingPreview) {
-              item.placement.group.visible = item.visible;
-              if (item.rotation && item.pivot) item.pivot.quaternion.copy(item.rotation);
-            }
-          }
-          previewRotationsForXR.clear();
+          if (enteringXr && preview && this._previewModel === preview) preview.group.visible = wasVisible;
           syncLandingLayout();
           return;
         }
-
-        // If the user exits AR before placing the preview, reveal it again.
         xr._session?.addEventListener("end", () => {
-          for (const item of previewVisibility) {
-            if (this.placements.includes(item.placement) && item.placement._landingPreview) {
-              item.placement.group.visible = item.visible;
-              if (item.rotation && item.pivot) item.pivot.quaternion.copy(item.rotation);
-            }
-          }
+          if (this._previewModel === preview) preview.group.visible = true;
           syncLandingLayout();
         }, { once: true });
 
