@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.6</div>
+  <div id="version-label">AR Studio · Version 10.7</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -1969,40 +1969,63 @@
       document.head.appendChild(arPerformanceStyle);
 
       const originalOnXREnd = studio._onXREnd.bind(studio);
-      let xrExitCleanupQueued = false;
-      studio._onXREnd = function (...args) {
-        // First allow the upstream controller to finish its own WebXR teardown
-        // and restart the normal preview renderer. Do not mutate scene objects
-        // while the native XRSession "end" event is still being dispatched.
+      let xrExitFinalized = false;
+
+      function finishXrExit(args) {
+        if (xrExitFinalized) return;
+        xrExitFinalized = true;
+
+        // This runs only after Three.js has handled the XRSession end event:
+        // framebuffer, pixel ratio, camera projection and isPresenting state
+        // have already been restored by WebXRManager.
         const result = originalOnXREnd(...args);
 
-        if (!xrExitCleanupQueued) {
-          xrExitCleanupQueued = true;
-          Promise.resolve().then(() => {
-            xrExitCleanupQueued = false;
-            if (this.xrSession) return;
-            try {
-              // AR is temporary: return to the empty first screen and discard
-              // every object prepared or placed during the immersive session.
-              for (const placement of [...this.placements]) {
-                this._removePlacement(placement, { persist: false, broadcast: false });
-              }
-              this._armed = null;
-              removeLandingPreview(false);
-              this._syncArAddControls = null;
-              this._select(null);
-              this._saveScene();
-              setArAddControls(null, false);
-              syncLandingLayout();
-            } catch (error) {
-              console.error("Could not finish AR exit cleanup:", error);
-              // Keep the normal browser page usable even if optional cleanup fails.
-              this._syncArAddControls = null;
-              syncLandingLayout();
-            }
-          });
+        try {
+          // AR is temporary: return to the empty first screen and discard
+          // every object prepared or placed during the immersive session.
+          for (const placement of [...studio.placements]) {
+            studio._removePlacement(placement, { persist: false, broadcast: false });
+          }
+          studio._armed = null;
+          removeLandingPreview(false);
+          studio._syncArAddControls = null;
+          studio._select(null);
+          studio._saveScene();
+
+          // The upstream studio deliberately shows its room grid after XR.
+          // This project uses a clean white landing surface instead.
+          studio.grid.visible = false;
+          studio.scene.fog = null;
+          setArAddControls(null, false);
+          syncLandingLayout();
+        } catch (error) {
+          console.error("Could not finish AR exit cleanup:", error);
+          studio._syncArAddControls = null;
+          studio.grid.visible = false;
+          studio.scene.fog = null;
+          syncLandingLayout();
         }
         return result;
+      }
+
+      studio._onXREnd = function (...args) {
+        const rendererXR = this.renderer?.xr;
+
+        // MultiPlaceSession receives XRSession's end event before Three.js.
+        // Wait for WebXRManager's own "sessionend" event; starting the normal
+        // render loop before that point can leave the XR camera/framebuffer
+        // active in the landing view and destabilize the graphics context.
+        if (rendererXR?.isPresenting && typeof rendererXR.addEventListener === "function") {
+          const onRendererSessionEnd = () => {
+            rendererXR.removeEventListener("sessionend", onRendererSessionEnd);
+            finishXrExit(args);
+          };
+          rendererXR.addEventListener("sessionend", onRendererSessionEnd);
+          return;
+        }
+
+        // Fallback for a browser/renderer that has already completed its XR teardown.
+        return finishXrExit(args);
       };
 
       const originalToggleXR = studio._toggleXR.bind(studio);
