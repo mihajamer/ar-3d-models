@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.0</div>
+  <div id="version-label">AR Studio · Version 10.1</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -155,6 +155,8 @@
           pointer-events: none;
         }
         #studio .ars-logo-badge {
+          position: relative;
+          isolation: isolate;
           display: grid;
           place-items: center;
           width: clamp(144px, 32vw, 166px);
@@ -170,7 +172,20 @@
                       padding 560ms cubic-bezier(.2,.75,.2,1),
                       border-radius 560ms cubic-bezier(.2,.75,.2,1);
         }
+        #studio .ars-logo-disc {
+          position: absolute;
+          inset: 0;
+          z-index: 0;
+          display: block;
+          width: 100%;
+          height: 100%;
+          border-radius: 50%;
+          pointer-events: none;
+          forced-color-adjust: none !important;
+        }
         #studio .ars-welcome-logo {
+          position: relative;
+          z-index: 1;
           display: block;
           width: 100%;
           height: 100%;
@@ -293,11 +308,23 @@
       landingHeader.className = "ars-landing-header";
       const logoBadge = document.createElement("div");
       logoBadge.className = "ars-logo-badge";
+
+      // Use a real image layer for the white disc instead of a CSS background.
+      // Samsung Internet's forced-dark rendering may recolor CSS backgrounds,
+      // but normally preserves image pixels.
+      const logoDisc = document.createElement("img");
+      logoDisc.className = "ars-logo-disc";
+      logoDisc.alt = "";
+      logoDisc.setAttribute("aria-hidden", "true");
+      logoDisc.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><circle cx="256" cy="256" r="256" fill="#ffffff"/></svg>'
+      );
+
       const welcomeLogo = document.createElement("img");
       welcomeLogo.className = "ars-welcome-logo";
       welcomeLogo.src = "LES_znak.png";
       welcomeLogo.alt = "LES logo";
-      logoBadge.appendChild(welcomeLogo);
+      logoBadge.append(logoDisc, welcomeLogo);
       landingHeader.appendChild(logoBadge);
 
       const welcomeActions = document.createElement("div");
