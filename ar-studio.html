@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.8</div>
+  <div id="version-label">AR Studio · Version 10.9</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -585,16 +585,41 @@
             const originalAddModel = studio._addModel.bind(studio);
       let pendingPlacements = 0;
 
+      function setDockButtonMode(deleteMode) {
+        const button = studio.ui.addBtn;
+        if (!button) return;
+        const mode = deleteMode ? "delete" : "add";
+        if (button.dataset.arActionMode === mode) return;
+        button.dataset.arActionMode = mode;
+
+        if (deleteMode) {
+          // Keep the existing dock button, but make its action unambiguous.
+          button.textContent = "Delete";
+          button.setAttribute("aria-label", "Delete the placed model");
+          button.removeAttribute("aria-expanded");
+        } else {
+          const plus = document.createElement("span");
+          plus.setAttribute("aria-hidden", "true");
+          plus.textContent = "＋";
+          button.replaceChildren(plus, document.createTextNode("Add"));
+          button.setAttribute("aria-label", "Add a model to the scene");
+          button.setAttribute("aria-expanded", "false");
+        }
+      }
+
       function setArAddControls(xr, hasFloor = !!xr?._hasHit) {
-        // Outside immersive AR, allow the user to change the prepared model.
-        // Inside AR, unlock Add only while a fresh floor hit is available.
-        const canAdd = !xr
+        const placedArModel = !!xr && studio.placements.some((item) => item._arSessionPlacement);
+        setDockButtonMode(placedArModel);
+
+        // A placed model changes the dock button into an enabled Delete action.
+        // Add is available only before placement and while a fresh floor hit exists.
+        const canAdd = !placedArModel && (!xr
           ? studio.placements.length < studio._maxPlacements && pendingPlacements === 0
           : !!hasFloor &&
             xr.placedCount < 1 &&
             studio.placements.length < studio._maxPlacements &&
             !studio._armed?.src &&
-            pendingPlacements === 0;
+            pendingPlacements === 0);
 
         const controls = [
           studio.ui.addBtn,
@@ -603,9 +628,12 @@
         ].filter(Boolean);
 
         for (const control of controls) {
-          control.disabled = !canAdd;
-          control.setAttribute("aria-disabled", String(!canAdd));
-          if (!canAdd && xr && !hasFloor) {
+          const isDeleteAction = control === studio.ui.addBtn && placedArModel;
+          control.disabled = isDeleteAction ? false : !canAdd;
+          control.setAttribute("aria-disabled", String(control.disabled));
+          if (isDeleteAction) {
+            control.removeAttribute("title");
+          } else if (!canAdd && xr && !hasFloor) {
             control.title = "Point at a floor until the placement circle appears.";
           } else if (!canAdd) {
             control.title = "A model is already loading or placed.";
@@ -614,6 +642,24 @@
           }
         }
       }
+
+      // The library normally wires this button to open the model tray. In AR,
+      // intercept it only when the one allowed model is already placed.
+      studio.ui.addBtn.addEventListener("click", (event) => {
+        const xr = studio.xrSession;
+        if (!xr) return;
+        const placement = studio.placements.find((item) => item._arSessionPlacement);
+        if (!placement) return;
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        studio._armed = null;
+        studio._removePlacement(placement, { persist: false, broadcast: false });
+        studio._select(null);
+        studio._saveScene();
+        setArAddControls(xr, false);
+        studio._setStatus("Model deleted. Exit and re-enter AR to place another model.");
+      }, true);
 
       if (typeof studio.on === "function") {
         studio.on("add", syncLandingLayout);
