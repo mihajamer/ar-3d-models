@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 11.0</div>
+  <div id="version-label">AR Studio · Version 11.1</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -635,7 +635,7 @@
         const placedArModel = !!xr && studio.placements.some((item) => item._arSessionPlacement);
         setDockButtonMode(placedArModel);
 
-        // A placed model changes the dock button into an enabled Delete action.
+        // A placed model changes the dock button into an enabled Remove action.
         // Add is available only before placement and while a fresh floor hit exists.
         const canAdd = !placedArModel && (!xr
           ? studio.placements.length < studio._maxPlacements && pendingPlacements === 0
@@ -652,10 +652,10 @@
         ].filter(Boolean);
 
         for (const control of controls) {
-          const isDeleteAction = control === studio.ui.addBtn && placedArModel;
-          control.disabled = isDeleteAction ? false : !canAdd;
+          const isRemoveAction = control === studio.ui.addBtn && placedArModel;
+          control.disabled = isRemoveAction ? false : !canAdd;
           control.setAttribute("aria-disabled", String(control.disabled));
-          if (isDeleteAction) {
+          if (isRemoveAction) {
             control.removeAttribute("title");
           } else if (!canAdd && xr && !hasFloor) {
             control.title = "Point at a floor until the placement circle appears.";
@@ -1614,6 +1614,7 @@
         function disposeArPlacementControls() {
           if (controlsDisposed) return;
           controlsDisposed = true;
+          xr._session?.removeEventListener("end", disposeArPlacementControls);
 
           gesture = null;
           heightPointer = null;
