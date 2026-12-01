@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.7</div>
+  <div id="version-label">AR Studio · Version 10.8</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -2031,6 +2031,7 @@
       const originalToggleXR = studio._toggleXR.bind(studio);
       studio._toggleXR = async function (...args) {
         const enteringXr = !this.xrSession;
+        if (enteringXr) xrExitFinalized = false;
         const preview = this._previewModel;
         const wasVisible = !!preview?.group?.visible;
         if (enteringXr && preview) preview.group.visible = false;
