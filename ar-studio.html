@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 11.4</div>
+  <div id="version-label">AR Studio · Version 11.5</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -842,7 +842,15 @@
         }
       };
 
-            const originalArmedContent = studio._armedContent.bind(studio);
+            // The landing-page model is deliberately kept outside studio.placements
+      // so it remains a lightweight preview. Native AR handoff still needs to
+      // treat that same preview object as its target on iPhone (Quick Look).
+      const originalArDefaultTarget = studio._arDefaultTarget.bind(studio);
+      studio._arDefaultTarget = function () {
+        return this._previewModel || originalArDefaultTarget();
+      };
+
+      const originalArmedContent = studio._armedContent.bind(studio);
       studio._armedContent = function () {
         if ((this.xrSession?.placedCount || 0) >= 1) {
           this._setStatus("Only one model is allowed in AR.", { warn: true });
