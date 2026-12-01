@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f5f5">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
   <title>Scanned Objects - AR Studio</title>
   <style>
     * { box-sizing: border-box; }
@@ -13,7 +15,9 @@
       margin: 0;
       overflow: hidden;
       font-family: Arial, sans-serif;
-      background: #0b0b0f;
+      background: #fff !important;
+      color-scheme: only light;
+      forced-color-adjust: none;
     }
     #studio {
       display: block;
@@ -53,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 9.9</div>
+  <div id="version-label">AR Studio · Version 10.0</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -113,6 +117,8 @@
       const landingStyle = document.createElement("style");
       landingStyle.textContent = `
         #studio .ars-root {
+          color-scheme: only light !important;
+          forced-color-adjust: none !important;
           background:
             radial-gradient(52% 42% at 50% 48%, rgba(37, 99, 235, 0.075), transparent 82%),
             linear-gradient(180deg, #fcfdff 0%, #f3f6fb 100%);
@@ -256,6 +262,27 @@
             height: 70px;
             padding: 8px;
           }
+        }
+      `;
+      // Keep the landing surface and logo badge in light mode even when a
+      // browser applies automatic darkening to websites.
+      landingStyle.textContent += `
+        html, body, #studio {
+          background-color: #fff !important;
+          color-scheme: only light !important;
+          forced-color-adjust: none !important;
+        }
+        #studio .ars-root {
+          color-scheme: only light !important;
+          forced-color-adjust: none !important;
+        }
+        #studio .ars-logo-badge {
+          background: #fff !important;
+          forced-color-adjust: none !important;
+        }
+        #studio .ars-welcome-logo {
+          background: transparent !important;
+          forced-color-adjust: none !important;
         }
       `;
       document.head.appendChild(landingStyle);
