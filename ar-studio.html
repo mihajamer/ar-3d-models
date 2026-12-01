@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 11.2</div>
+  <div id="version-label">AR Studio · Version 11.3</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -710,94 +710,12 @@
         removeArPlacedModel(xr, "back");
       }, true);
 
-      let activeXrBackGuard = null;
-      let xrBackGuardSequence = 0;
-
-      function installXrBackGuard(xr) {
-        const session = xr?._session;
-        if (!session || activeXrBackGuard?.session === session) return;
-
-        const previousState = history.state;
-        const token = "ar-session-" + (++xrBackGuardSequence) + "-" + Date.now();
-        const guardState = { __arsXrBackGuard: token };
-        const guard = {
-          session,
-          token,
-          previousState,
-          url: location.href,
-          pushed: false,
-          popped: false,
-          handling: false
-        };
-
-        try {
-          history.pushState(guardState, "", guard.url);
-          guard.pushed = true;
-          activeXrBackGuard = guard;
-        } catch (error) {
-          console.warn("Could not install the AR Back-button history guard:", error);
-          return;
-        }
-
-        const onPopState = () => {
-          if (activeXrBackGuard !== guard || guard.handling) return;
-          guard.handling = true;
-          guard.popped = true;
-          guard.pushed = false;
-
-          // First Back: remove the placed model and put the guard back so the
-          // next Back press can exit AR. Second Back: end the session cleanly.
-          if (removeArPlacedModel(xr, "back")) {
-            try {
-              history.pushState(guardState, "", guard.url);
-              guard.pushed = true;
-              guard.popped = false;
-              guard.handling = false;
-              return;
-            } catch (error) {
-              console.warn("Could not restore the AR Back-button history guard:", error);
-            }
-          }
-
-          guard.popped = true;
-          Promise.resolve().then(() => session.end()).catch((error) => {
-            console.warn("Could not end the XR session from the Back button:", error);
-          }).finally(() => {
-            guard.handling = false;
-          });
-        };
-
-        const onBackKeyDown = (event) => {
-          const isBackKey = event.key === "BrowserBack" ||
-            event.key === "GoBack" || event.keyCode === 4;
-          if (!isBackKey ||
-              !studio.placements.some((item) => item._arSessionPlacement)) return;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          removeArPlacedModel(xr, "back");
-        };
-
-        window.addEventListener("popstate", onPopState);
-        window.addEventListener("keydown", onBackKeyDown, true);
-
-        session.addEventListener("end", () => {
-          window.removeEventListener("popstate", onPopState);
-          window.removeEventListener("keydown", onBackKeyDown, true);
-          if (activeXrBackGuard === guard) activeXrBackGuard = null;
-
-          // If XR ended without consuming Back, discard the temporary entry
-          // while keeping the original page history state and URL intact.
-          if (!guard.popped && guard.pushed &&
-              history.state?.__arsXrBackGuard === token) {
-            try {
-              history.replaceState(previousState, "", guard.url);
-            } catch (error) {
-              console.warn("Could not clean up the AR Back-button history entry:", error);
-            }
-          }
-        }, { once: true });
-      }
-
+      // Do not install a history/keyboard Back guard for immersive AR.
+      // Android's native WebXR handler owns the system Back action and may
+      // end the XRSession independently. Trying to consume popstate and call
+      // session.end() here can race the browser's own session shutdown.
+      // The XR session-end handler below performs the landing-screen cleanup.
+      
       if (typeof studio.on === "function") {
         studio.on("add", syncLandingLayout);
         studio.on("remove", () => {
@@ -2221,7 +2139,6 @@
           syncLandingLayout();
           return;
         }
-        installXrBackGuard(xr);
         xr._session?.addEventListener("end", () => {
           if (this._previewModel === preview) preview.group.visible = true;
           syncLandingLayout();
