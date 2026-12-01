@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.5</div>
+  <div id="version-label">AR Studio · Version 10.6</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -1969,80 +1969,41 @@
       document.head.appendChild(arPerformanceStyle);
 
       const originalOnXREnd = studio._onXREnd.bind(studio);
+      let xrExitCleanupQueued = false;
       studio._onXREnd = function (...args) {
+        // First allow the upstream controller to finish its own WebXR teardown
+        // and restart the normal preview renderer. Do not mutate scene objects
+        // while the native XRSession "end" event is still being dispatched.
         const result = originalOnXREnd(...args);
 
-        // AR is a temporary viewing session. Always return to the empty first
-        // screen, including when the session is ended by the browser or phone.
-        for (const placement of [...this.placements]) {
-          this._removePlacement(placement, { persist: false, broadcast: false });
+        if (!xrExitCleanupQueued) {
+          xrExitCleanupQueued = true;
+          Promise.resolve().then(() => {
+            xrExitCleanupQueued = false;
+            if (this.xrSession) return;
+            try {
+              // AR is temporary: return to the empty first screen and discard
+              // every object prepared or placed during the immersive session.
+              for (const placement of [...this.placements]) {
+                this._removePlacement(placement, { persist: false, broadcast: false });
+              }
+              this._armed = null;
+              removeLandingPreview(false);
+              this._syncArAddControls = null;
+              this._select(null);
+              this._saveScene();
+              setArAddControls(null, false);
+              syncLandingLayout();
+            } catch (error) {
+              console.error("Could not finish AR exit cleanup:", error);
+              // Keep the normal browser page usable even if optional cleanup fails.
+              this._syncArAddControls = null;
+              syncLandingLayout();
+            }
+          });
         }
-        this._armed = null;
-        removeLandingPreview(false);
-        this._syncArAddControls = null;
-        this._select(null);
-        this._saveScene();
-        syncLandingLayout();
         return result;
       };
-
-      let activeXrBackGuard = null;
-      let xrBackGuardSequence = 0;
-
-      function installXrBackGuard(session) {
-        if (!session || typeof session.end !== "function") return;
-
-        const previousState = history.state;
-        const token = "ar-session-" + (++xrBackGuardSequence) + "-" + Date.now();
-        const guardState = {
-          __arsXrBackGuard: token,
-          __arsXrPreviousHistoryState: previousState
-        };
-        const guard = {
-          session,
-          token,
-          previousState,
-          url: location.href,
-          pushed: false,
-          popped: false
-        };
-
-        try {
-          history.pushState(guardState, "", guard.url);
-          guard.pushed = true;
-          activeXrBackGuard = guard;
-        } catch (error) {
-          console.warn("Could not install the AR Back-button history guard:", error);
-          return;
-        }
-
-        const onPopState = () => {
-          if (activeXrBackGuard !== guard || guard.popped) return;
-          guard.popped = true;
-          // The same page's previous history entry is now active. Ending XR
-          // returns the user to the landing screen without leaving this URL.
-          Promise.resolve().then(() => session.end()).catch((error) => {
-            console.warn("Could not end the XR session from the Back button:", error);
-          });
-        };
-
-        window.addEventListener("popstate", onPopState);
-        session.addEventListener("end", () => {
-          window.removeEventListener("popstate", onPopState);
-
-          // If XR was closed through its own exit UI or by the UA, remove the
-          // temporary entry without navigating. If Back already consumed it,
-          // leave the now-current history entry untouched.
-          if (!guard.popped && guard.pushed &&
-              history.state?.__arsXrBackGuard === token) {
-            try { history.replaceState(previousState, "", location.href); }
-            catch (error) {
-              console.warn("Could not clean up the AR Back-button history entry:", error);
-            }
-          }
-          if (activeXrBackGuard === guard) activeXrBackGuard = null;
-        }, { once: true });
-      }
 
       const originalToggleXR = studio._toggleXR.bind(studio);
       studio._toggleXR = async function (...args) {
@@ -2089,7 +2050,6 @@
           syncLandingLayout();
           return;
         }
-        installXrBackGuard(xr._session);
         xr._session?.addEventListener("end", () => {
           if (this._previewModel === preview) preview.group.visible = true;
           syncLandingLayout();
