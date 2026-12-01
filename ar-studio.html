@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.1</div>
+  <div id="version-label">AR Studio · Version 10.2</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -309,16 +309,13 @@
       const logoBadge = document.createElement("div");
       logoBadge.className = "ars-logo-badge";
 
-      // Use a real image layer for the white disc instead of a CSS background.
-      // Samsung Internet's forced-dark rendering may recolor CSS backgrounds,
-      // but normally preserves image pixels.
+      // A raster PNG keeps the white disc in image pixels rather than a CSS
+      // or SVG background, which Samsung Internet may recolor in forced-dark mode.
       const logoDisc = document.createElement("img");
       logoDisc.className = "ars-logo-disc";
       logoDisc.alt = "";
       logoDisc.setAttribute("aria-hidden", "true");
-      logoDisc.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><circle cx="256" cy="256" r="256" fill="#ffffff"/></svg>'
-      );
+      logoDisc.src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAB+0lEQVR42u3TQQ0AAAjEMMC/5+ONBloJS9ZJCr4aCTAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAATAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAbAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHgWqvoBP0KRKyIAAAAAElFTkSuQmCC";
 
       const welcomeLogo = document.createElement("img");
       welcomeLogo.className = "ars-welcome-logo";
