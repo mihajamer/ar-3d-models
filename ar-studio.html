@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.4</div>
+  <div id="version-label">AR Studio · Version 10.5</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -1531,6 +1531,48 @@
         };
         renderer.render = anchoredRender;
         xr._session?.addEventListener("end", () => {
+          // Restore all AR-only controls to their initial state before removing
+          // them. A later XR session creates fresh controls with these defaults.
+          gesture = null;
+          heightPointer = null;
+          rotationPointer = null;
+          anchorLocked = false;
+          currentHeightCm = 0;
+          heightOpen = false;
+          freeSpinEnabled = false;
+          infoVisible = false;
+          xr._uiTouchActive = false;
+          if (xr._pinch) xr._pinch.active = false;
+
+          drawHeightWheel();
+          heightControl.style.transform = "translate(calc(-100% + 34px), -50%)";
+          heightToggle.textContent = "›";
+          heightToggle.setAttribute("aria-label", "Open height wheel");
+          heightWheel.style.opacity = "1";
+          heightWheel.style.pointerEvents = "auto";
+
+          anchorToggle.setAttribute("aria-pressed", "false");
+          anchorToggle.setAttribute("aria-label", "Anchor model in its current position");
+          anchorToggle.style.background = "rgba(12,16,25,0.88)";
+          anchorToggle.innerHTML = `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>`;
+          freeSpinToggle.setAttribute("aria-pressed", "false");
+          freeSpinToggle.textContent = "Freespin";
+          freeSpinToggle.style.background = "rgba(75,85,99,0.88)";
+          freeSpinToggle.style.color = "rgba(255,255,255,0.62)";
+          infoToggle.textContent = "ⓘ Info";
+          infoPanel.style.display = "none";
+          for (const marker of infoMarkers) marker.style.display = "none";
+
+          root.removeEventListener("touchstart", onStart, true);
+          root.removeEventListener("touchmove", onMove, true);
+          root.removeEventListener("touchend", onEnd, true);
+          root.removeEventListener("touchcancel", onEnd, true);
+          xr._arGestureHandlersInstalled = false;
+
           if (renderer.render === anchoredRender) renderer.render = originalRender;
           perfBadge?.remove();
           infoToggle.remove();
