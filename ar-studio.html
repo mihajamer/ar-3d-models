@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.9</div>
+  <div id="version-label">AR Studio · Version 11.0</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -585,18 +585,38 @@
             const originalAddModel = studio._addModel.bind(studio);
       let pendingPlacements = 0;
 
-      function setDockButtonMode(deleteMode) {
+      let dockButtonBaseSize = null;
+      function setDockButtonMode(removeMode) {
         const button = studio.ui.addBtn;
         if (!button) return;
-        const mode = deleteMode ? "delete" : "add";
+
+        if (!dockButtonBaseSize) {
+          const rect = button.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            dockButtonBaseSize = { width: rect.width, height: rect.height };
+          }
+        }
+
+        const mode = removeMode ? "remove" : "add";
         if (button.dataset.arActionMode === mode) return;
         button.dataset.arActionMode = mode;
 
-        if (deleteMode) {
-          // Keep the existing dock button, but make its action unambiguous.
-          button.textContent = "Delete";
-          button.setAttribute("aria-label", "Delete the placed model");
+        if (removeMode) {
+          // Reuse the same dock button and preserve its original Add dimensions.
+          button.textContent = "Remove";
+          button.setAttribute("aria-label", "Remove the placed model");
           button.removeAttribute("aria-expanded");
+          if (dockButtonBaseSize) {
+            const width = `${dockButtonBaseSize.width}px`;
+            const height = `${dockButtonBaseSize.height}px`;
+            Object.assign(button.style, {
+              width, minWidth: width, maxWidth: width,
+              height, minHeight: height, maxHeight: height,
+              fontSize: "11px",
+              whiteSpace: "nowrap",
+              flex: "0 0 auto"
+            });
+          }
         } else {
           const plus = document.createElement("span");
           plus.setAttribute("aria-hidden", "true");
@@ -604,6 +624,10 @@
           button.replaceChildren(plus, document.createTextNode("Add"));
           button.setAttribute("aria-label", "Add a model to the scene");
           button.setAttribute("aria-expanded", "false");
+          for (const property of [
+            "width", "minWidth", "maxWidth", "height", "minHeight",
+            "maxHeight", "fontSize", "whiteSpace", "flex"
+          ]) button.style[property] = "";
         }
       }
 
@@ -653,12 +677,19 @@
 
         event.preventDefault();
         event.stopImmediatePropagation();
+
+        // Remove the model-specific controls. The floor hit-test remains active.
+        xr._disposeArPlacementControls?.();
         studio._armed = null;
         studio._removePlacement(placement, { persist: false, broadcast: false });
         studio._select(null);
         studio._saveScene();
-        setArAddControls(xr, false);
-        studio._setStatus("Model deleted. Exit and re-enter AR to place another model.");
+
+        // Switch the same dock button back to Add and unlock it while a floor is detected.
+        setArAddControls(xr, !!xr._hasHit);
+        studio._setStatus(xr._hasHit
+          ? "Model removed. Add another model and tap the placement circle."
+          : "Model removed. Point at the floor until the placement circle returns.");
       }, true);
 
       if (typeof studio.on === "function") {
@@ -806,7 +837,6 @@
 
         // Capture touches on the otherwise transparent HUD background.
         root.style.pointerEvents = "auto";
-        xr._session?.addEventListener("end", () => { root.style.pointerEvents = ""; }, { once: true });
 
         let gesture = null;
         let anchorLocked = false;
@@ -1539,6 +1569,9 @@
         const anchoredRender = function (scene, camera) {
           const shifted = [];
           if (scene === xr._scene && !xr._ended) {
+            if ((xr._placements?.length || 0) > 0 && xr._reticle) {
+              xr._reticle.visible = false;
+            }
             for (const item of xr._placements || []) {
               const offset = item._userOffset;
               if (!offset || offset.lengthSq() === 0) continue;
@@ -1576,48 +1609,23 @@
           }
         };
         renderer.render = anchoredRender;
-        xr._session?.addEventListener("end", () => {
-          // Restore all AR-only controls to their initial state before removing
-          // them. A later XR session creates fresh controls with these defaults.
+
+        let controlsDisposed = false;
+        function disposeArPlacementControls() {
+          if (controlsDisposed) return;
+          controlsDisposed = true;
+
           gesture = null;
           heightPointer = null;
           rotationPointer = null;
-          anchorLocked = false;
-          currentHeightCm = 0;
-          heightOpen = false;
-          freeSpinEnabled = false;
-          infoVisible = false;
           xr._uiTouchActive = false;
           if (xr._pinch) xr._pinch.active = false;
-
-          drawHeightWheel();
-          heightControl.style.transform = "translate(calc(-100% + 34px), -50%)";
-          heightToggle.textContent = "›";
-          heightToggle.setAttribute("aria-label", "Open height wheel");
-          heightWheel.style.opacity = "1";
-          heightWheel.style.pointerEvents = "auto";
-
-          anchorToggle.setAttribute("aria-pressed", "false");
-          anchorToggle.setAttribute("aria-label", "Anchor model in its current position");
-          anchorToggle.style.background = "rgba(12,16,25,0.88)";
-          anchorToggle.innerHTML = `
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
-              <path d="M12 8v13M5 13H2a10 10 0 0 0 20 0h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>`;
-          freeSpinToggle.setAttribute("aria-pressed", "false");
-          freeSpinToggle.textContent = "Freespin";
-          freeSpinToggle.style.background = "rgba(75,85,99,0.88)";
-          freeSpinToggle.style.color = "rgba(255,255,255,0.62)";
-          infoToggle.textContent = "ⓘ Info";
-          infoPanel.style.display = "none";
-          for (const marker of infoMarkers) marker.style.display = "none";
 
           root.removeEventListener("touchstart", onStart, true);
           root.removeEventListener("touchmove", onMove, true);
           root.removeEventListener("touchend", onEnd, true);
           root.removeEventListener("touchcancel", onEnd, true);
-          xr._arGestureHandlersInstalled = false;
+          root.style.pointerEvents = "";
 
           if (renderer.render === anchoredRender) renderer.render = originalRender;
           perfBadge?.remove();
@@ -1629,7 +1637,16 @@
           heightControl.remove();
           infoPanel.remove();
           for (const marker of infoMarkers) marker.remove();
-        }, { once: true });
+
+          xr._arGestureHandlersInstalled = false;
+          if (xr._disposeArPlacementControls === disposeArPlacementControls) {
+            xr._disposeArPlacementControls = null;
+          }
+          if (xr._reticle) xr._reticle.visible = !!xr._hasHit;
+        }
+
+        xr._disposeArPlacementControls = disposeArPlacementControls;
+        xr._session?.addEventListener("end", disposeArPlacementControls, { once: true });
         const isHudControl = (target) => !!target?.closest?.(
           'button, a, input, select, textarea, [role="button"], [data-xr-ui], .ars-dock, .ars-tray, .ars-modal, .ars-top, .ars-selbar'
         );
@@ -1932,64 +1949,41 @@
         root.addEventListener("touchcancel", onEnd, { capture: true, passive: false });
       }
 
-      // After the first placement, stop work that only exists to find another
-      // placement. Keep the XR render loop and anchor pose updates so the model
-      // remains locked to the real room.
+      // Keep the floor hit-test and reticle alive so Remove can return to
+      // Add in the same XR session. Drop only the expensive work that is not
+      // needed for this static scanned model.
       function reduceWorkAfterPlacement(xr) {
-        if (!xr || xr._singleModelOptimized) return;
-        xr._singleModelOptimized = true;
+        if (!xr) return;
 
-        if (xr._hitTestSource) {
-          try { xr._hitTestSource.cancel(); } catch (error) {
-            console.warn("Could not cancel XR hit-test source:", error);
+        if (!xr._singleModelOptimized) {
+          xr._singleModelOptimized = true;
+
+          // The model is static: no per-frame mixer/idle animation work.
+          xr._onFrame = null;
+
+          // Contact shadows and optional depth/light processing are not needed
+          // for this single-object viewer and can be dropped safely.
+          for (const placement of xr._placements || []) {
+            const shadow = placement.shadow;
+            if (!shadow) continue;
+            xr._scene.remove(shadow);
+            shadow.geometry?.dispose?.();
+            if (Array.isArray(shadow.material)) shadow.material.forEach((m) => m.dispose?.());
+            else shadow.material?.dispose?.();
+            placement.shadow = null;
           }
-          xr._hitTestSource = null;
-        }
-        xr._latestHit = null;
-        xr._hasHit = false;
-        xr._hadHit = false;
 
-        for (const object of [xr._reticle, xr._pulseRing]) {
-          if (!object) continue;
-          xr._scene.remove(object);
-          object.traverse?.((child) => {
-            child.geometry?.dispose?.();
-            if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose?.());
-            else child.material?.dispose?.();
-          });
-        }
-        xr._reticle = null;
-        xr._reticleRing = null;
-        xr._reticleDot = null;
-        xr._pulseRing = null;
-        xr._pulse.active = false;
-
-        // The scanned object is static: no per-frame mixer/idle animation work.
-        xr._onFrame = null;
-
-        // The contact shadow is another transparent draw over the camera view.
-        // Remove it after placement; this single-object viewer does not need it.
-        for (const placement of xr._placements || []) {
-          const shadow = placement.shadow;
-          if (!shadow) continue;
-          xr._scene.remove(shadow);
-          shadow.geometry?.dispose?.();
-          if (Array.isArray(shadow.material)) shadow.material.forEach((m) => m.dispose?.());
-          else shadow.material?.dispose?.();
-          placement.shadow = null;
+          if (xr._depthOcclusion) {
+            xr._depthOcclusion.dispose();
+            xr._depthOcclusion = null;
+          }
+          if (studio.estimatedLight) {
+            studio.estimatedLight.dispose();
+            studio.estimatedLight = null;
+          }
         }
 
-        // Depth processing and real-world light estimation are not needed for
-        // this simple single-object viewer.
-        if (xr._depthOcclusion) {
-          xr._depthOcclusion.dispose();
-          xr._depthOcclusion = null;
-        }
-        if (studio.estimatedLight) {
-          studio.estimatedLight.dispose();
-          studio.estimatedLight = null;
-        }
-
+        // Recreate model controls on subsequent placements after Remove.
         installArGestures(xr);
         studio._setStatus("Model placed. Drag to move, pinch to resize, and use the ball to rotate.");
       }
