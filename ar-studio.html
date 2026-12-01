@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 11.3</div>
+  <div id="version-label">AR Studio · Version 11.4</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -720,15 +720,20 @@
         studio.on("add", syncLandingLayout);
         studio.on("remove", () => {
           syncLandingLayout();
-          setArAddControls(studio.xrSession, !!studio.xrSession?._hasHit);
+          if (!studio._xrShuttingDown) {
+            setArAddControls(studio.xrSession, !!studio.xrSession?._hasHit);
+          }
         });
         studio.on("clear", () => {
           syncLandingLayout();
-          setArAddControls(studio.xrSession, !!studio.xrSession?._hasHit);
+          if (!studio._xrShuttingDown) {
+            setArAddControls(studio.xrSession, !!studio.xrSession?._hasHit);
+          }
         });
       }
 
       studio._addModel = async function (model, options = {}) {
+        if (this._xrShuttingDown) return null;
         const url = String(model?.src || "").trim();
         const useWebXRFlow = !!this.xrSession;
 
@@ -2030,24 +2035,41 @@
           filter: none !important;
           transition: none !important;
         }
+        .ars-root.is-xr-shutting-down .ars-hud {
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
       `;
       document.head.appendChild(arPerformanceStyle);
 
       const originalOnXREnd = studio._onXREnd.bind(studio);
       let xrExitFinalized = false;
+      let activeNativeXrSession = null;
+      studio._xrShuttingDown = false;
+
+      function beginXrShutdown(session) {
+        if (activeNativeXrSession !== session) return;
+
+        // This listener is registered as soon as requestSession resolves,
+        // before MultiPlaceSession and Three.js attach their own end handlers.
+        // Disable the AR HUD and its custom gestures now, but leave all
+        // renderer/XR-owned resources alone until Three.js emits sessionend.
+        studio._xrShuttingDown = true;
+        studio.ui.root.classList.add("is-xr-shutting-down");
+        studio._armed = null;
+        studio.xrSession?._disposeArPlacementControls?.();
+      }
 
       function finishXrExit(args) {
         if (xrExitFinalized) return;
         xrExitFinalized = true;
 
-        // This runs only after Three.js has handled the XRSession end event:
-        // framebuffer, pixel ratio, camera projection and isPresenting state
-        // have already been restored by WebXRManager.
-        const result = originalOnXREnd(...args);
-
+        // This is reached only after Three.js has processed the native XR end
+        // and restored its framebuffer, camera and isPresenting state.
+        // Remove the AR-only scene contents BEFORE the original handler
+        // restarts the normal page render loop.
         try {
-          // AR is temporary: return to the empty first screen and discard
-          // every object prepared or placed during the immersive session.
+          studio.xrSession?._disposeArPlacementControls?.();
           for (const placement of [...studio.placements]) {
             studio._removePlacement(placement, { persist: false, broadcast: false });
           }
@@ -2056,19 +2078,27 @@
           studio._syncArAddControls = null;
           studio._select(null);
           studio._saveScene();
+          studio.grid.visible = false;
+          studio.scene.fog = null;
+        } catch (error) {
+          console.error("Could not clear AR contents after XR shutdown:", error);
+        }
 
-          // The upstream studio deliberately shows its room grid after XR.
-          // This project uses a clean white landing surface instead.
+        let result;
+        try {
+          // The library now restores the non-XR state and starts the ordinary
+          // render loop with an already-empty scene.
+          result = originalOnXREnd(...args);
+        } catch (error) {
+          console.error("Could not restore the landing screen after AR exit:", error);
+        } finally {
+          studio._xrShuttingDown = false;
+          studio.ui.root.classList.remove("is-xr-shutting-down");
           studio.grid.visible = false;
           studio.scene.fog = null;
           setArAddControls(null, false);
           syncLandingLayout();
-        } catch (error) {
-          console.error("Could not finish AR exit cleanup:", error);
-          studio._syncArAddControls = null;
-          studio.grid.visible = false;
-          studio.scene.fog = null;
-          syncLandingLayout();
+          activeNativeXrSession = null;
         }
         return result;
       }
@@ -2096,7 +2126,12 @@
       const originalToggleXR = studio._toggleXR.bind(studio);
       studio._toggleXR = async function (...args) {
         const enteringXr = !this.xrSession;
-        if (enteringXr) xrExitFinalized = false;
+        if (enteringXr) {
+          xrExitFinalized = false;
+          this._xrShuttingDown = false;
+          this.ui.root.classList.remove("is-xr-shutting-down");
+          activeNativeXrSession = null;
+        }
         const preview = this._previewModel;
         const wasVisible = !!preview?.group?.visible;
         if (enteringXr && preview) preview.group.visible = false;
@@ -2113,7 +2148,17 @@
               (feature) => feature !== "depth-sensing" && feature !== "light-estimation"
             );
             delete options.depthSensing;
-            return originalRequestSession.call(this, mode, options);
+
+            const request = originalRequestSession.call(this, mode, options);
+            if (mode !== "immersive-ar" || !request?.then) return request;
+
+            // Register before MultiPlaceSession and Three.js register their
+            // own XRSession end handlers, so the HUD can be disabled first.
+            return request.then((session) => {
+              activeNativeXrSession = session;
+              session.addEventListener("end", () => beginXrShutdown(session), { once: true });
+              return session;
+            });
           };
           requestSessionPatched = true;
         } catch (error) {
@@ -2135,6 +2180,11 @@
 
         const xr = this.xrSession;
         if (!xr) {
+          if (enteringXr) {
+            this._xrShuttingDown = false;
+            this.ui.root.classList.remove("is-xr-shutting-down");
+            activeNativeXrSession = null;
+          }
           if (enteringXr && preview && this._previewModel === preview) preview.group.visible = wasVisible;
           syncLandingLayout();
           return;
