@@ -57,7 +57,7 @@
 </head>
 <body>
   <div id="studio"></div>
-  <div id="version-label">AR Studio · Version 10.2</div>
+  <div id="version-label">AR Studio · Version 10.3</div>
   <div id="startup-error" hidden></div>
 
   <script type="module">
@@ -172,24 +172,14 @@
                       padding 560ms cubic-bezier(.2,.75,.2,1),
                       border-radius 560ms cubic-bezier(.2,.75,.2,1);
         }
-        #studio .ars-logo-disc {
+        #studio .ars-welcome-logo {
           position: absolute;
           inset: 0;
-          z-index: 0;
-          display: block;
-          width: 100%;
-          height: 100%;
-          border-radius: 50%;
-          pointer-events: none;
-          forced-color-adjust: none !important;
-        }
-        #studio .ars-welcome-logo {
-          position: relative;
           z-index: 1;
           display: block;
           width: 100%;
           height: 100%;
-          object-fit: contain;
+          border-radius: 50%;
           background: transparent;
           image-rendering: auto;
         }
@@ -309,19 +299,37 @@
       const logoBadge = document.createElement("div");
       logoBadge.className = "ars-logo-badge";
 
-      // A raster PNG keeps the white disc in image pixels rather than a CSS
-      // or SVG background, which Samsung Internet may recolor in forced-dark mode.
-      const logoDisc = document.createElement("img");
-      logoDisc.className = "ars-logo-disc";
-      logoDisc.alt = "";
-      logoDisc.setAttribute("aria-hidden", "true");
-      logoDisc.src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAB+0lEQVR42u3TQQ0AAAjEMMC/5+ONBloJS9ZJCr4aCTAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAATAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAbAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHgWqvoBP0KRKyIAAAAAElFTkSuQmCC";
-
-      const welcomeLogo = document.createElement("img");
+      // Draw the white disc and the untouched transparent source logo into a
+      // canvas. Samsung Internet's forced-dark heuristic alters CSS and some
+      // image elements, while a recent real-device test found canvas pixels
+      // remain much closer to their authored colors.
+      const welcomeLogo = document.createElement("canvas");
       welcomeLogo.className = "ars-welcome-logo";
-      welcomeLogo.src = "LES_znak.png";
-      welcomeLogo.alt = "LES logo";
-      logoBadge.append(logoDisc, welcomeLogo);
+      welcomeLogo.width = 512;
+      welcomeLogo.height = 512;
+      welcomeLogo.setAttribute("role", "img");
+      welcomeLogo.setAttribute("aria-label", "LES logo");
+
+      const logoCanvasContext = welcomeLogo.getContext("2d", { alpha: true });
+      const logoSource = new Image();
+      logoSource.onload = () => {
+        if (!logoCanvasContext) return;
+        const size = welcomeLogo.width;
+        logoCanvasContext.clearRect(0, 0, size, size);
+        logoCanvasContext.fillStyle = "#ffffff";
+        logoCanvasContext.beginPath();
+        logoCanvasContext.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+        logoCanvasContext.fill();
+
+        // Match the existing badge's inner logo margin without modifying LES_znak.png.
+        const inset = 60;
+        logoCanvasContext.drawImage(
+          logoSource, inset, inset, size - inset * 2, size - inset * 2
+        );
+      };
+      logoSource.onerror = () => console.warn("Could not load LES_znak.png for the logo canvas.");
+      logoSource.src = "LES_znak.png";
+      logoBadge.appendChild(welcomeLogo);
       landingHeader.appendChild(logoBadge);
 
       const welcomeActions = document.createElement("div");
